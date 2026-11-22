@@ -1700,25 +1700,28 @@ public partial class IslandWindow : Window
             alreadyChinese: TranslatePolicy.LooksChinese(text));
         if (edit.Id == 0) return;
         LiveTranslateNotice.ShowCaptions(_liveCaptions.Items);
-        if (!LiveTranslatePolicy.IsUsableTranscript(text)) { Nudge(); return; }
+        if (!LiveTranslatePolicy.IsUsableTranscript(text)) { Log.Info($"live-translate skip unusable chars={text.Length}"); Nudge(); return; }
         string recognized = edit.Recognized;
         var plan = LiveTranslatePolicy.Plan(recognized,
             LiveTranslatePolicy.IsChineseLanguage(language) && !TranslatePolicy.LooksChinese(recognized) ? null : language);
         if (plan.Decision == LiveTranslateDecision.AlreadyChinese)
         {
+            Log.Info($"live-translate skip chinese chars={recognized.Length}");
             _livePump.Remove(edit.Id);
             LiveTranslateNotice.ShowStatus(LiveTranslateCopy.AlreadyChinese, true, null, false); Nudge(); return;
         }
-        if (plan.Request is not { } request) return;
-        if (!_liveCaptions.NeedsTranslation(edit.Id)) { Nudge(); return; }
+        if (plan.Request is not { } request) { Log.Info("live-translate skip no-request"); return; }
+        if (!_liveCaptions.NeedsTranslation(edit.Id)) { Log.Info("live-translate skip already-translated"); Nudge(); return; }
         var api = TranslateProviderSettings.Read(Settings);
         if (!TranslateApiPolicy.IsReady(api))
         {
+            Log.Info($"live-translate skip api-not-ready kind={api.Kind}");
             _liveCaptions.Fail(edit.Id);
             LiveTranslateNotice.ShowStatus(LiveTranslateCopy.ApiNotConfigured, true, null, false);
         }
         else
         {
+            Log.Info($"live-translate enqueue chars={recognized.Length} kind={api.Kind}");
             _livePump.Enqueue(new(edit.Id, recognized, request with { Text = recognized, Clipped = false }, api));
             LiveTranslateNotice.ShowStatus(LiveTranslateCopy.Translating, true, null, false);
         }
