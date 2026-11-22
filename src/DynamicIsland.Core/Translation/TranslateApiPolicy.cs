@@ -104,18 +104,32 @@ public static class TranslateApiPolicy
         return true;
     }
 
-    public static string ChatCompletionsBody(string model, string text, string? target = null, bool disableThinking = false)
+    public static string ChatCompletionsBody(string model, string text, string? target = null, bool disableThinking = false,
+        IReadOnlyList<TranslateTurn>? history = null)
     {
+        string system = target?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true
+            ? "You are a translation engine. Translate the user text into English. Return only the translation: no explanation, no original text, no quotes, no notes."
+            : SystemPrompt;
+        var messages = new List<ChatMessage> { new("system", system) };
+        // 把上一两句的原文/译文物化成对话历史：模型能看到前文，代词和专有名词才译得一致。
+        if (history != null)
+        {
+            foreach (var turn in history)
+            {
+                if (string.IsNullOrWhiteSpace(turn.Source) || string.IsNullOrWhiteSpace(turn.Translation))
+                    continue;
+                messages.Add(new ChatMessage("user", turn.Source));
+                messages.Add(new ChatMessage("assistant", turn.Translation));
+            }
+        }
+
+        messages.Add(new ChatMessage("user", text));
         var payload = new ChatRequest(
             model.Trim(),
             0,
             // 译文长度大约是原文的两倍，封顶避免模型啰嗦导致响应慢。
             Math.Clamp(text.Length * 2 + 64, 128, 2048),
-            new[]
-            {
-                new ChatMessage("system", target?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true ? "Translate the user text into English. Return only the translation, without explanation or quotation marks." : SystemPrompt),
-                new ChatMessage("user", text)
-            },
+            messages.ToArray(),
             // DeepSeek 默认带思考模式，字幕翻译不需要，关掉能快一个数量级。
             disableThinking ? new ThinkingOption("disabled") : null);
         return JsonSerializer.Serialize(payload, JsonOptions);

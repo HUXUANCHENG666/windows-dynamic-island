@@ -7,7 +7,10 @@ public enum TranslateDirection
     EnglishToChinese
 }
 
-public readonly record struct TranslateRequest(string Text, string Source, string Target, bool Clipped);
+/// <summary>上一句的原文与译文，作为下文语境一起发给模型。</summary>
+public readonly record struct TranslateTurn(string Source, string Translation);
+
+public readonly record struct TranslateRequest(string Text, string Source, string Target, bool Clipped, IReadOnlyList<TranslateTurn>? History = null);
 
 /// <summary>
 /// 剪贴板变化只允许在本地弹出邀请。网络请求必须经过 Confirm。

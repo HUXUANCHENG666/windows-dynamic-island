@@ -10,8 +10,13 @@ public sealed class TranslationClient : IDisposable
     readonly HttpClient _http;
     readonly object _gate = new();
     readonly Dictionary<TranslateApiKind, DateTimeOffset> _cooldowns = new();
-    public TranslationClient(HttpMessageHandler? handler = null)
+    /// <summary>识别会抖动：同一句常连着出两次（临时稿、终稿）。命中就不必再花一次请求。</summary>
+    readonly Dictionary<string, string> _cache = new(StringComparer.Ordinal);
+    readonly bool _cacheEnabled;
+    const int CacheLimit = 128;
+    public TranslationClient(HttpMessageHandler? handler = null, bool cache = true)
     {
+        _cacheEnabled = cache;
         _http = handler == null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) : new HttpClient(handler);
         _http.Timeout = TimeSpan.FromSeconds(35);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("DynamicIsland/1.0");
@@ -36,6 +41,8 @@ public sealed class TranslationClient : IDisposable
     async Task<string> TranslateOneAsync(TranslateRequest request, TranslateApiOptions api, CancellationToken cancellation)
     {
         if (!TranslateApiPolicy.IsReady(api)) throw new InvalidOperationException("翻译源尚未配置完整。");
+        string cacheKey = request.Source + "|" + request.Target + "|" + request.Text;
+        lock (_gate) if (_cacheEnabled && _cache.TryGetValue(cacheKey, out var cached)) return cached;
         lock (_gate) if (_cooldowns.TryGetValue(api.Kind, out var until) && until > DateTimeOffset.UtcNow)
             throw new InvalidOperationException("翻译源限流或额度不足，请稍后再试；原文已保留。");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -79,7 +86,14 @@ public sealed class TranslationClient : IDisposable
             }
             string result = Parse(body, api.Kind);
             if (string.IsNullOrWhiteSpace(result)) throw new InvalidOperationException("翻译源返回空结果；原文已保留。");
-            return result.Trim();
+            result = result.Trim();
+            if (_cacheEnabled)
+                lock (_gate)
+                {
+                    if (_cache.Count >= CacheLimit) _cache.Clear();
+                    _cache[cacheKey] = result;
+                }
+            return result;
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         { throw new InvalidOperationException("翻译请求超时；原文已保留。"); }
@@ -112,7 +126,7 @@ public sealed class TranslationClient : IDisposable
             case TranslateApiKind.Custom:
                 TranslateApiPolicy.TryNormalizeEndpoint(api.BaseUrl, out var url, out _);
                 bool deepseek = url.Contains("deepseek", StringComparison.OrdinalIgnoreCase);
-                var custom = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(TranslateApiPolicy.ChatCompletionsBody(api.Model!, request.Text, request.Target, deepseek), Encoding.UTF8, "application/json") };
+                var custom = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(TranslateApiPolicy.ChatCompletionsBody(api.Model!, request.Text, request.Target, deepseek, request.History), Encoding.UTF8, "application/json") };
                 custom.Headers.Authorization = new AuthenticationHeaderValue("Bearer", api.ApiKey!.Trim()); return custom;
             default:
                 return new(HttpMethod.Get, "https://api.mymemory.translated.net/get?q=" + Uri.EscapeDataString(request.Text) + "&langpair=" + Uri.EscapeDataString(request.Source + "|" + request.Target));

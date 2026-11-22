@@ -17,6 +17,9 @@ public sealed class LiveTranslationPump
     public event Action<LiveTranslationWork, string>? Completed;
     public event Action<LiveTranslationWork>? Failed;
     public event Action<string>? Diagnostic;
+    /// <summary>上一句的原文与译文，作为下文语境；新会话开始时要清掉，免得串到别的视频。</summary>
+    TranslateTurn? _lastTurn;
+
     public LiveTranslationPump(Func<TranslateRequest, TranslateApiOptions, CancellationToken, Task<string>> translate, Action<Action> post, TimeSpan? interval = null)
     {
         _translate = translate; _post = post; _interval = interval ?? TimeSpan.FromMilliseconds(800);
@@ -26,6 +29,7 @@ public sealed class LiveTranslationPump
     public void Start()
     {
         lock (_gate) { _pending.Clear(); _activeWork = null; }
+        _lastTurn = null; // 新会话从干净语境开始，别把上一段视频的句子带进来
         _owner.Start(RunAsync); // cancellation registrations must not execute under the queue lock
     }
     public void Enqueue(LiveTranslationWork work)
@@ -67,10 +71,14 @@ public sealed class LiveTranslationPump
                 }
                 try
                 {
-                    string result = await _translate(work.Request, work.Api, token).ConfigureAwait(false);
+                    var request = work.Request;
+                    if (_lastTurn is { } previous)
+                        request = request with { History = new[] { previous } };
+                    string result = await _translate(request, work.Api, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     if (!string.IsNullOrWhiteSpace(result))
                     {
+                        _lastTurn = new TranslateTurn(request.Text, result.Trim());
                         _post(() => { if (_owner.IsCurrent(epoch)) Completed?.Invoke(work, result); });
                     }
                     else _post(() => { if (_owner.IsCurrent(epoch)) Failed?.Invoke(work); });

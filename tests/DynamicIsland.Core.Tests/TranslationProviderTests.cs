@@ -85,10 +85,44 @@ public class TranslationProviderTests
             Assert.InRange(Encoding.UTF8.GetByteCount(text), 1, 450); Assert.DoesNotContain('\uFFFD', text);
             return Task.FromResult(Json("{\"responseStatus\":200,\"responseData\":{\"translatedText\":\"好\"}}"));
         });
-        using var client = new TranslationClient(handler);
+        using var client = new TranslationClient(handler, cache: false);
         string input = string.Concat(Enumerable.Repeat("Hello漢字😀 ", 200));
         await client.TranslateAsync(Request(input), new(TranslateApiKind.Default, null, null, null), default);
         Assert.Equal(input, string.Concat(chunks)); Assert.True(chunks.Count > 1);
+    }
+
+    [Fact]
+    public void ChatBody_CarriesPreviousTurnAsDialogueHistory()
+    {
+        var body = TranslateApiPolicy.ChatCompletionsBody(
+            "demo-model", "next line", "zh", disableThinking: false,
+            history: new[] { new TranslateTurn("previous line", "上一句") });
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        var messages = doc.RootElement.GetProperty("messages");
+        Assert.Equal(4, messages.GetArrayLength());
+        Assert.Equal("system", messages[0].GetProperty("role").GetString());
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        Assert.Equal("previous line", messages[1].GetProperty("content").GetString());
+        Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
+        Assert.Equal("上一句", messages[2].GetProperty("content").GetString());
+        Assert.Equal("next line", messages[3].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task Cache_ServesRepeatedTextWithoutSecondRequest()
+    {
+        int calls = 0;
+        var handler = new Handler((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(Json("{\"responseStatus\":200,\"responseData\":{\"translatedText\":\"你好\"}}"));
+        });
+        using var client = new TranslationClient(handler);
+        var api = new TranslateApiOptions(TranslateApiKind.Default, null, null, null);
+
+        Assert.Equal("你好", await client.TranslateAsync(Request("hello"), api, default));
+        Assert.Equal("你好", await client.TranslateAsync(Request("hello"), api, default));
+        Assert.Equal(1, calls);
     }
     [Fact]
     public async Task RequestCancellationPropagatesWithoutConvertingItToUserFailure()
