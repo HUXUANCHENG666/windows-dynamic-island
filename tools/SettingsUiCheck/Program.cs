@@ -106,6 +106,8 @@ internal static class Program
                 Check(scroll.ExtentWidth <= scroll.ViewportWidth + 1, "provider form no horizontal clipping: " + provider);
             }
             Click(w, "ApiRevert");
+            Get<RadioButton>(w, "SkinAcrylic").IsChecked = true;
+            Check(host.Settings.IslandSkin == "acrylic", "native acrylic skin applies immediately");
             Get<RadioButton>(w, "SkinGlass").IsChecked = true;
             Get<RadioButton>(w, "PerfPowerSave").IsChecked = true;
             Get<RadioButton>(w, "DirZhEn").IsChecked = true;

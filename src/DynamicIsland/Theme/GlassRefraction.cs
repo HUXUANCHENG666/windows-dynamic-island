@@ -25,12 +25,15 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     }
     readonly GlassDiagnostics _stats = new();
     readonly LiquidSurface _field = new();
+    readonly GlassD3D9Bridge _d3d9 = new();
+    readonly record struct SharedGpuFrame(IntPtr Handle, int Width, int Height, GlassFrameGeometry Geometry, long Started, long ReadyAt, bool HasLiveInterior);
     GlassGpuRenderer? _gpu;
     CapturedPad? _pad;
     GlassPixels? _ready;
+    SharedGpuFrame? _readyShared;
     WriteableBitmap? _bitmap;
     bool _renderBusy, _captureBusy, _disposed, _renderQueued, _useField, _moving;
-    bool _gpuImage, _visible;
+    bool _gpuImage, _visible, _usingSharedD3D;
     GlassFrameGeometry _view;
     double _viewDpi = 1, _radius;
     LiquidOpticsFrame _optics;
@@ -48,18 +51,20 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     DateTime _retry;
     public ImageSource? Image => _visible && !_gpuImage ? _bitmap : null;
     public ImageSource? Shade => null;
-    public ImageSource? GpuImage => _visible && _gpuImage ? _bitmap : null;
+    public ImageSource? GpuImage => _visible && _gpuImage ? (_usingSharedD3D ? _d3d9.Image : _bitmap) : null;
     public double BackdropLuma { get { lock (_gate) return _backdropLuma; } }
     public bool AllowLiveInterior;
     public PerformanceProfile PerformanceProfile { get; set; } = PerformanceProfile.Auto;
     public bool IsIntegratedGpu => _gpu?.IsIntegratedGpu ?? false;
     public bool EffectiveLowPower => GlassWork.IsLowPowerBudget(PerformanceProfile, IsIntegratedGpu);
-    public bool HasVisibleGlass => _visible && _bitmap != null;
+    bool HasDisplayedImage => _usingSharedD3D ? _d3d9.Image != null : _bitmap != null;
+    public bool HasVisibleGlass => _visible && HasDisplayedImage;
     public bool CaptureInFlight { get { lock (_gate) return _captureBusy; } }
     public void Clear()
     {
-        lock (_gate) { _epoch++; _minCapture = Stopwatch.GetTimestamp(); _renderedPadId = 0; _ready?.Dispose(); _ready = null; _pad?.Dispose(); _pad = null; }
-        _bitmap = null; _visible = false; _shownLive = false;
+        lock (_gate) { _epoch++; _minCapture = Stopwatch.GetTimestamp(); _renderedPadId = 0; _ready?.Dispose(); _ready = null; _readyShared = null; _pad?.Dispose(); _pad = null; }
+        _d3d9.Clear();
+        _bitmap = null; _visible = false; _usingSharedD3D = false; _shownLive = false;
     }
 
     public bool TryPresent(int w, int h, double radius, LiquidSurface? surface, bool moving,
@@ -76,14 +81,14 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         }
         bool updated = false;
         // 只在输出尺寸会对旧位图明显拉伸时撤下；快拖造成的位移/帧龄绝不能把玻璃关成全透明。
-        if (_visible && _bitmap != null && !GlassFrameGeometry.ShouldKeepDisplayedBitmap(_shown, _view, dpi, _moving))
+        if (_visible && HasDisplayedImage && !GlassFrameGeometry.ShouldKeepDisplayedBitmap(_shown, _view, dpi, _moving))
         { _visible = false; updated = true; }
         updated |= PresentReady();
         lock (_gate)
         {
             if (_disposed) return false;
             // 脏检查：静止、波纹与惯性已收敛、且捕获垫边/几何/DPI/圆角/磨砂均未变化时，跳过重复 GPU 着色，大幅降低核显占用。
-            bool clean = _visible && _bitmap != null
+            bool clean = _visible && HasDisplayedImage
                 && !moving && !optics.IsActive && surfaceSettled
                 && _pad != null && _pad.Id == _renderedPadId
                 && _renderedView == _view
@@ -132,16 +137,34 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
                     // 不完全覆盖也保留：越界样本为 0，总比整段没有玻璃好。
                 }
                 var submitted = new GlassFrameGeometry(w, h, left, top, scaleX, scaleY);
-                frame = Render(pad, w, h, radius, useField ? _field : null, moving, dpi, left, top, start, scaleX, scaleY, optics, _frostSpread);
-                // 有界、非阻塞回读。优先留下更接近本次提交几何的帧，避免把上一拍的旧光栅当成当前结果。
-                for (int i = 0; _gpu != null && i < 3; i++)
+                frame = Render(pad, w, h, radius, useField ? _field : null, moving, dpi, left, top, start, scaleX, scaleY, optics, _frostSpread, out var sharedFrame);
+                // 零回读模式直接跳过 staging 轮询；仅在回读模式下轮询最新已完成帧。
+                if (sharedFrame == null)
                 {
-                    long poll = Stopwatch.GetTimestamp();
-                    var newer = _gpu.PollFrame(); _stats.Time(5, poll);
-                    frame = PreferCloser(frame, newer, submitted);
-                    if (frame != null && GlassFrameGeometry.PositionError(frame.Geometry, submitted) <= 0.5)
-                        break;
-                    if (i == 2 || !_gpu.WaitForReadbackProbe()) break;
+                    for (int i = 0; _gpu != null && i < 3; i++)
+                    {
+                        long poll = Stopwatch.GetTimestamp();
+                        var newer = _gpu.PollFrame(); _stats.Time(5, poll);
+                        frame = PreferCloser(frame, newer, submitted);
+                        if (frame != null && GlassFrameGeometry.PositionError(frame.Geometry, submitted) <= 0.5)
+                            break;
+                        if (i == 2 || !_gpu.WaitForReadbackProbe()) break;
+                    }
+                }
+                lock (_gate)
+                {
+                    if (sharedFrame is { } sf && !_disposed && epoch == _epoch)
+                    {
+                        _stats.Completed(true);
+                        _ready?.Dispose(); _ready = null;
+                        _readyShared = sf with { ReadyAt = Stopwatch.GetTimestamp() };
+                        _renderedPadId = pad?.Id ?? 0;
+                        _renderedView = view;
+                        _renderedDpi = dpi;
+                        _renderedRadius = radius;
+                        _renderedFrost = _frostSpread;
+                        invokeReady = true;
+                    }
                 }
             }
             catch (Exception ex)
@@ -195,8 +218,28 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     public bool PresentReady()
     {
         GlassPixels? ready;
-        lock (_gate) { ready = _ready; _ready = null; }
+        SharedGpuFrame? shared;
+        lock (_gate) { ready = _ready; _ready = null; shared = _readyShared; _readyShared = null; }
         bool updated = false;
+        if (shared is { } sf)
+        {
+            ready?.Dispose();
+            if (sf.Started < _minCapture)
+                return false;
+            long start = Stopwatch.GetTimestamp();
+            if (_d3d9.TryPresent(sf.Handle, sf.Width, sf.Height))
+            {
+                _shown = sf.Geometry; _shownLive = sf.HasLiveInterior; _shownCapture = sf.Started;
+                _gpuImage = true; _usingSharedD3D = true; _visible = true; updated = true; _stats.Ui();
+                _stats.Time(4, sf.Started);
+                _stats.Time(6, sf.ReadyAt);
+                _stats.Time(2, start);
+                return true;
+            }
+            // D3D9 共享纹理在本机不可用时，_d3d9.IsSupported 自动置 false，下一帧无缝走回读路径。
+            _usingSharedD3D = false;
+            return false;
+        }
         if (ready != null)
         {
             if (ready.Started < _minCapture
@@ -209,7 +252,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
                     _bitmap = new WriteableBitmap(ready.Width, ready.Height, 96, 96, PixelFormats.Pbgra32, null);
                 _bitmap.WritePixels(new Int32Rect(0, 0, ready.Width, ready.Height), ready.Pixels, ready.Width * 4, 0);
                 _shown = ready.Geometry; _shownLive = ready.HasLiveInterior; _shownCapture = ready.Started;
-                _gpuImage = ready.Gpu; _visible = true; updated = true; _stats.Ui();
+                _gpuImage = ready.Gpu; _usingSharedD3D = false; _visible = true; updated = true; _stats.Ui();
                 _stats.Time(4, ready.Started);
                 _stats.Time(6, ready.ReadyAt);
             }
@@ -267,20 +310,22 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         GlassFrameGeometry.CanResample(Stopwatch.GetElapsedTime(pad.Started).TotalMilliseconds);
 
     GlassPixels? Render(CapturedPad? pad, int w, int h, double radius, LiquidSurface? field, bool moving,
-        double dpi, int left, int top, long start, double scaleX, double scaleY, LiquidOpticsFrame optics, double frostSpread = 1)
+        double dpi, int left, int top, long start, double scaleX, double scaleY, LiquidOpticsFrame optics, double frostSpread, out SharedGpuFrame? sharedFrame)
     {
+        sharedFrame = null;
         long captured = pad?.Started ?? start;
         var geometry = new GlassFrameGeometry(w, h, left, top, scaleX, scaleY);
         if (GlassWork.PreferGpu && _gpu == null && DateTime.UtcNow >= _retry)
         {
             _gpu = GlassGpuRenderer.TryCreate();
             if (_gpu == null) _retry = DateTime.UtcNow.AddSeconds(10);
-            else Log.Info($"glass gpu init integrated={_gpu.IsIntegratedGpu} low-power={EffectiveLowPower}");
+            else Log.Info($"glass gpu init integrated={_gpu.IsIntegratedGpu} low-power={EffectiveLowPower} zero-readback={_d3d9.IsSupported}");
         }
         bool lowPower = EffectiveLowPower;
         if (_gpu != null)
         {
             _gpu.LowPowerMode = lowPower;
+            _gpu.ZeroReadbackEnabled = _d3d9.IsSupported;
             long submit = Stopwatch.GetTimestamp();
             bool healthy = _gpu.TryPresent(pad?.Pixels, pad == null ? 0 : pad.Width + 2 * Pad,
                 pad == null ? 0 : pad.Height + 2 * Pad, w, h, pad?.Width ?? w, pad?.Height ?? h,
@@ -288,6 +333,11 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
             _stats.Time(3, submit);
             if (healthy)
             {
+                if (_gpu.UsedZeroReadback && _gpu.SharedHandle != IntPtr.Zero)
+                {
+                    sharedFrame = new SharedGpuFrame(_gpu.SharedHandle, _gpu.SharedWidth, _gpu.SharedHeight, geometry, captured, 0, pad?.HasLiveInterior ?? false);
+                    return null;
+                }
                 _stats.Dropped(_gpu.Dropped);
                 if (_gpu.Skipped) _stats.GpuBusy();
                 return _gpu.TakeFrame();
@@ -363,10 +413,11 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     {
         lock (_gate)
         {
-            _disposed = true; _ready?.Dispose(); _ready = null;
+            _disposed = true; _ready?.Dispose(); _ready = null; _readyShared = null;
             _pad?.Dispose(); _pad = null;
             _captureWorker.Dispose();
             if (!_renderBusy) { _gpu?.Dispose(); _gpu = null; }
         }
+        _d3d9.Dispose();
     }
 }

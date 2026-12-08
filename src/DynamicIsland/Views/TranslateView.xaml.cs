@@ -98,7 +98,7 @@ public partial class TranslateView : UserControl
     public void ApplySkin(IslandSkin skin)
     {
         _skin = skin;
-        bool glass = skin == IslandSkin.Glass;
+        bool glass = AppearancePolicy.IsTranslucent(skin);
         StyleKey(Go, _goLook, glass, primary: true);
         StyleKey(Copy, _copyLook, glass, primary: true);
         StyleKey(Auto, _autoLook, glass, primary: false);

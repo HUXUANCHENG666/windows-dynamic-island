@@ -13,6 +13,7 @@ namespace DynamicIsland.Visuals;
 static class GlassSkin
 {
     static readonly Brush Body = MakeBody();
+    static readonly Brush AcrylicSheen = MakeAcrylicSheen();
     static readonly Brush Rim = MakeRim();
     static readonly Brush AdaptiveScrimBrush = MakeAdaptiveScrim();
 
@@ -35,6 +36,19 @@ static class GlassSkin
             RenderOptions.SetBitmapScalingMode(window.GlassShade, BitmapScalingMode.Fant);
             RenderOptions.SetBitmapScalingMode(window.GlassRefraction, BitmapScalingMode.Fant);
             RenderOptions.SetBitmapScalingMode(window.GlassGpu, BitmapScalingMode.Fant);
+        }
+        else if (skin == IslandSkin.Acrylic)
+        {
+            // 原生毛玻璃（方案 1）：底层由 AcrylicBackdropHost 负责 DWM 实时模糊，顶层只保留极轻高光面与矢量描边。
+            window.GlassHost.Visibility = Visibility.Collapsed;
+            window.GlassScrim.Opacity = 0;
+            UpdateRefraction(window, null, null);
+            window.Pill.Fill = AcrylicSheen;
+            window.Pill.Effect = null;
+            window.Pill.CacheMode = null;
+            window.PillStroke.Stroke = Rim;
+            window.PillStroke.StrokeThickness = 1.4;
+            window.ContentHost.Effect = null;
         }
         else
         {
@@ -104,6 +118,21 @@ static class GlassSkin
         brush.GradientStops.Add(Stop(0x06, 0xA8, 0xC8, 0xDC, 0.50));
         brush.GradientStops.Add(Stop(0x0E, 0x78, 0x9C, 0xB4, 0.82));
         brush.GradientStops.Add(Stop(0x16, 0x5A, 0x80, 0x9A, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    static Brush MakeAcrylicSheen()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.25, 0),
+            EndPoint = new Point(0.55, 1)
+        };
+        // 顶部柔和微亮玻璃光泽，底部几乎完全透明，让底层 DWM Acrylic 清晰透出。
+        brush.GradientStops.Add(Stop(0x22, 0xFF, 0xFF, 0xFF, 0));
+        brush.GradientStops.Add(Stop(0x0A, 0xE8, 0xF2, 0xFF, 0.28));
+        brush.GradientStops.Add(Stop(0x04, 0x00, 0x00, 0x00, 1));
         brush.Freeze();
         return brush;
     }

@@ -102,61 +102,88 @@ sealed class GlassDesktopDuplication : IDisposable
         if (_dup != null && DynamicIsland.Core.Motion.GlassCaptureBounds.Intersects(
                 left, top, w, h, _outputLeft, _outputTop, _outputRight, _outputBottom))
             return true;
-        if (_device == null)
+
+        // 关键修复：双显卡/核显+独显或外置显卡机器上，默认 Adapter 0 往往没有接显示器。
+        // 遍历所有 DXGI 适配器，把 D3D11 设备建在真正驱动目标显示器的那张显卡上。
+        using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        IDXGIAdapter1? bestAdapter = null;
+        IDXGIOutput1? bestOutput = null;
+        int bestArea = 0, bestL = 0, bestT = 0, bestR = 0, bestB = 0;
+
+        for (uint ai = 0; factory.EnumAdapters1(ai, out IDXGIAdapter1? adapter).Success && adapter != null; ai++)
         {
-            var result = D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+            if ((adapter.Description1.Flags & AdapterFlags.Software) != 0)
+            {
+                adapter.Dispose();
+                continue;
+            }
+            bool adapterKept = false;
+            for (uint oi = 0; adapter.EnumOutputs(oi, out IDXGIOutput? output).Success && output != null; oi++)
+            {
+                using (output)
+                {
+                    var rect = output.Description.DesktopCoordinates;
+                    if ((int)output.Description.Rotation != 1 || (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top) > 16_777_216)
+                        continue;
+                    int area = DynamicIsland.Core.Motion.GlassCaptureBounds.IntersectionArea(
+                        left, top, w, h, rect.Left, rect.Top, rect.Right, rect.Bottom);
+                    if (area <= bestArea)
+                        continue;
+                    var output1 = output.QueryInterfaceOrNull<IDXGIOutput1>();
+                    if (output1 == null)
+                        continue;
+                    bestOutput?.Dispose();
+                    if (bestAdapter != null && !ReferenceEquals(bestAdapter, adapter))
+                        bestAdapter.Dispose();
+                    bestAdapter = adapter;
+                    bestOutput = output1;
+                    adapterKept = true;
+                    bestArea = area;
+                    bestL = rect.Left; bestT = rect.Top; bestR = rect.Right; bestB = rect.Bottom;
+                }
+            }
+            if (!adapterKept)
+                adapter.Dispose();
+        }
+
+        if (bestAdapter == null || bestOutput == null)
+        {
+            bestOutput?.Dispose();
+            bestAdapter?.Dispose();
+            return false;
+        }
+
+        try
+        {
+            DisposeDevice();
+            var result = D3D11.D3D11CreateDevice(bestAdapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
                 [FeatureLevel.Level_11_0, FeatureLevel.Level_10_0], out _device, out _context);
             if (result.Failure || _device == null || _context == null)
             {
                 DisposeDevice();
                 return false;
             }
-        }
-        using var dxgi = _device.QueryInterface<IDXGIDevice>();
-        using var adapter = dxgi.GetAdapter();
-        IDXGIOutput1? best = null;
-        int bestArea = 0, bestL = 0, bestT = 0, bestR = 0, bestB = 0;
-        for (int i = 0; ; i++)
-        {
-            Result ev = adapter.EnumOutputs((uint)i, out IDXGIOutput? output);
-            if (ev.Failure || output == null)
-                break;
-            using (output)
-            {
-                var rect = output.Description.DesktopCoordinates;
-                // Rotation needs a separate coordinate transform; prefer correct GDI fallback to rotated pixels.
-                if ((int)output.Description.Rotation != 1 || (long)(rect.Right-rect.Left)*(rect.Bottom-rect.Top)>16_777_216)
-                    continue; // owned desktop texture cap 64 MiB (BGRA8)
-                int area = DynamicIsland.Core.Motion.GlassCaptureBounds.IntersectionArea(
-                    left, top, w, h, rect.Left, rect.Top, rect.Right, rect.Bottom);
-                if (area <= bestArea)
-                    continue;
-                var output1 = output.QueryInterfaceOrNull<IDXGIOutput1>();
-                if (output1 == null)
-                    continue;
-                best?.Dispose();
-                best = output1;
-                bestArea = area;
-                bestL = rect.Left; bestT = rect.Top; bestR = rect.Right; bestB = rect.Bottom;
-            }
-        }
-        if (best == null)
-            return false;
-        try
-        {
-            var next = best.DuplicateOutput(_device);
+
+            var next = bestOutput.DuplicateOutput(_device);
             if (next == null)
+            {
+                DisposeDevice();
                 return false;
-            DisposeDup();
+            }
             _dup = next;
             _outputLeft = bestL; _outputTop = bestT; _outputRight = bestR; _outputBottom = bestB;
             return true;
         }
         catch
         {
+            DisposeDevice();
             return false;
         }
-        finally { best.Dispose(); }
+        finally
+        {
+            bestOutput.Dispose();
+            bestAdapter.Dispose();
+        }
     }
 
     void EnsureStaging(int w, int h)

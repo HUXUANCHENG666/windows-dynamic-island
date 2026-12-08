@@ -29,6 +29,10 @@ sealed class GlassGpuRenderer : IDisposable
     ID3D11ShaderResourceView? _fieldView;
     ID3D11Texture2D? _target;
     ID3D11RenderTargetView? _rtv;
+    ID3D11Texture2D? _sharedTarget;
+    IntPtr _sharedHandle;
+    int _sharedW, _sharedH;
+    bool _isWarp;
     long _lastPadVersion;
     float[] _heights = Array.Empty<float>();
     int[] _padUpload = Array.Empty<int>();
@@ -40,6 +44,11 @@ sealed class GlassGpuRenderer : IDisposable
     public int Dropped => _readback.Dropped;
     public bool IsIntegratedGpu { get; private set; }
     public bool LowPowerMode { get; set; }
+    public bool ZeroReadbackEnabled { get; set; }
+    public IntPtr SharedHandle => _sharedHandle;
+    public int SharedWidth => _sharedW;
+    public int SharedHeight => _sharedH;
+    public bool UsedZeroReadback { get; private set; }
     public bool IsAvailable => !_disposed && !_lost && _device != null && _context != null && _ps != null;
     public GlassPixels? TakeFrame() => _readback.TakeFrame();
     public bool WaitForReadbackProbe() => _readback.WaitForReadbackProbe();
@@ -69,6 +78,7 @@ sealed class GlassGpuRenderer : IDisposable
     {
         if (!GlassD3D11Host.TryCreateDevice(out _device, out _context, out bool isIntegrated, warp) || _device == null || _context == null)
             return false;
+        _isWarp = warp;
         IsIntegratedGpu = isIntegrated;
 
         bool shader5 = (int)_device.FeatureLevel >= (int)FeatureLevel.Level_11_0;
@@ -133,10 +143,15 @@ sealed class GlassGpuRenderer : IDisposable
         try
         {
             Skipped = false;
+            UsedZeroReadback = false;
             _readback.ResetFrameCounters();
-            _readback.TryReadback(_context!);
+            bool zeroReadback = ZeroReadbackEnabled && !_isWarp;
+            if (!zeroReadback)
+                _readback.TryReadback(_context!);
             var (outW, outH) = OutputSize(islandW, islandH, LowPowerMode);
             EnsureTarget(outW, outH);
+            if (zeroReadback)
+                zeroReadback = EnsureSharedTarget(outW, outH);
 
             bool hasPad = pad != null && padW >= 2 && padH >= 2 && pad.Length >= padW * padH;
             if (hasPad && (captureVersion == 0 || captureVersion != _lastPadVersion))
@@ -168,6 +183,14 @@ sealed class GlassGpuRenderer : IDisposable
             _context.PSUnsetShaderResource(0);
             _context.PSUnsetShaderResource(1);
             _context.OMSetRenderTargets(Array.Empty<ID3D11RenderTargetView>(), null);
+
+            if (zeroReadback && _sharedTarget != null && _sharedHandle != IntPtr.Zero)
+            {
+                _context.CopySubresourceRegion(_sharedTarget, 0, 0, 0, 0, _target, 0, new Box(0, 0, 0, outW, outH, 1));
+                _context.Flush();
+                UsedZeroReadback = true;
+                return true;
+            }
 
             if (!_readback.TryEnqueueCopy(_context, _target, outW, outH, started, geometry, liveInterior))
             {
@@ -342,8 +365,50 @@ sealed class GlassGpuRenderer : IDisposable
         return (Math.Max(8, (int)Math.Round(width * scale)), Math.Max(8, (int)Math.Round(height * scale)));
     }
 
+    bool EnsureSharedTarget(int width, int height)
+    {
+        if (_sharedTarget != null && _sharedW == width && _sharedH == height && _sharedHandle != IntPtr.Zero)
+            return true;
+        DisposeSharedTarget();
+        try
+        {
+            var desc = new Texture2DDescription
+            {
+                Width = (uint)width,
+                Height = (uint)height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+                MiscFlags = ResourceOptionFlags.Shared
+            };
+            _sharedTarget = _device!.CreateTexture2D(desc);
+            using var res = _sharedTarget.QueryInterface<IDXGIResource>();
+            _sharedHandle = res.SharedHandle;
+            _sharedW = width;
+            _sharedH = height;
+            return _sharedHandle != IntPtr.Zero;
+        }
+        catch
+        {
+            DisposeSharedTarget();
+            return false;
+        }
+    }
+
+    void DisposeSharedTarget()
+    {
+        _sharedTarget?.Dispose();
+        _sharedTarget = null;
+        _sharedHandle = IntPtr.Zero;
+        _sharedW = _sharedH = 0;
+    }
+
     void DisposeTarget()
     {
+        DisposeSharedTarget();
         _rtv?.Dispose();
         _target?.Dispose();
         _readback.ReleaseTextures();

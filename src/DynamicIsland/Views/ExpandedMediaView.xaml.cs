@@ -150,7 +150,7 @@ public partial class ExpandedMediaView : UserControl
     public void ApplySkin(IslandSkin skin)
     {
         _skin = skin;
-        bool glass = skin == IslandSkin.Glass;
+        bool glass = AppearancePolicy.IsTranslucent(skin);
         StyleKey(Previous, _previousLook, glass, primary: false);
         StyleKey(Play, _playLook, glass, primary: true);
         StyleKey(Next, _nextLook, glass, primary: false);

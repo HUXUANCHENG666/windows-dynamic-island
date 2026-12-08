@@ -3,6 +3,7 @@ namespace DynamicIsland.Core.Island;
 public enum IslandSkin
 {
     Default,
+    Acrylic,
     Glass
 }
 
@@ -24,6 +25,7 @@ public static class AppearancePolicy
     public const double MaxScale = 1.40;
     public const double ScaleStep = 0.05;
     public const string DefaultSkinSetting = "default";
+    public const string AcrylicSkinSetting = "acrylic";
     public const string GlassSkinSetting = "glass";
 
     public const double DefaultLiveTranslateWidth = 600;
@@ -72,13 +74,24 @@ public static class AppearancePolicy
     public static double FromPercent(double percent) =>
         ClampScale(percent / 100.0);
 
-    public static IslandSkin ParseSkin(string? value) =>
-        string.Equals(value, GlassSkinSetting, StringComparison.OrdinalIgnoreCase)
-            ? IslandSkin.Glass
-            : IslandSkin.Default;
+    public static IslandSkin ParseSkin(string? value)
+    {
+        if (string.Equals(value, GlassSkinSetting, StringComparison.OrdinalIgnoreCase))
+            return IslandSkin.Glass;
+        if (string.Equals(value, AcrylicSkinSetting, StringComparison.OrdinalIgnoreCase))
+            return IslandSkin.Acrylic;
+        return IslandSkin.Default;
+    }
 
-    public static string ToSetting(IslandSkin skin) =>
-        skin == IslandSkin.Glass ? GlassSkinSetting : DefaultSkinSetting;
+    public static string ToSetting(IslandSkin skin) => skin switch
+    {
+        IslandSkin.Glass => GlassSkinSetting,
+        IslandSkin.Acrylic => AcrylicSkinSetting,
+        _ => DefaultSkinSetting
+    };
+
+    public static bool IsTranslucent(IslandSkin skin) =>
+        skin is IslandSkin.Glass or IslandSkin.Acrylic;
 
     public static PerformanceProfile ParsePerformance(string? value)
     {

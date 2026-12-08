@@ -104,15 +104,15 @@ sealed class IslandAnimator
         System.Windows.Controls.Canvas.SetTop(window.PillHost, top);
 
         double safeRadius = Squircle.SafeRadius(snapW, snapH, radius);
-        bool glass = AppearancePolicy.ParseSkin(window.Settings.IslandSkin) == IslandSkin.Glass;
+        bool rounded = AppearancePolicy.IsTranslucent(AppearancePolicy.ParseSkin(window.Settings.IslandSkin));
         var shape = new GlassGeometry(snapW, snapH, safeRadius, dpi);
-        Geometry geometry = glass
+        Geometry geometry = rounded
             ? new RectangleGeometry(new Rect(0, 0, shape.Width, shape.Height), shape.SafeRadius, shape.SafeRadius)
             : ToGeometry(Squircle.Build(snapW, snapH, safeRadius, corner, 18));
         window.Pill.Data = geometry;
         double halfStroke = window.PillStroke.StrokeThickness * 0.5;
         var stroke = shape.Inset(halfStroke);
-        window.PillStroke.Data = glass
+        window.PillStroke.Data = rounded
             ? new RectangleGeometry(new Rect(halfStroke, halfStroke, stroke.Width, stroke.Height), stroke.SafeRadius, stroke.SafeRadius)
             : geometry;
         window.PillStroke.Clip = geometry;

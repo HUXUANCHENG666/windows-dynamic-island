@@ -46,6 +46,12 @@ public sealed class TranslationAndPerformanceTests
 
         Assert.Equal(650, AppearancePolicy.ClampLiveTranslateWidth(654));
         Assert.Equal(320, AppearancePolicy.ClampLiveTranslateHeight(316));
+
+        Assert.Equal(IslandSkin.Acrylic, AppearancePolicy.ParseSkin("acrylic"));
+        Assert.Equal("acrylic", AppearancePolicy.ToSetting(IslandSkin.Acrylic));
+        Assert.True(AppearancePolicy.IsTranslucent(IslandSkin.Acrylic));
+        Assert.True(AppearancePolicy.IsTranslucent(IslandSkin.Glass));
+        Assert.False(AppearancePolicy.IsTranslucent(IslandSkin.Default));
     }
 
     [Fact]

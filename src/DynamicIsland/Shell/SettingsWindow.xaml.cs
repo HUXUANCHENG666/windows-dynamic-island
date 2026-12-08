@@ -94,8 +94,10 @@ public partial class SettingsWindow : Window
         try
         {
             var settings = _vm.Settings;
-            SkinGlass.IsChecked = AppearancePolicy.ParseSkin(settings.IslandSkin) == IslandSkin.Glass;
-            SkinDefault.IsChecked = SkinGlass.IsChecked != true;
+            var skin = AppearancePolicy.ParseSkin(settings.IslandSkin);
+            SkinDefault.IsChecked = skin == IslandSkin.Default;
+            SkinAcrylic.IsChecked = skin == IslandSkin.Acrylic;
+            SkinGlass.IsChecked = skin == IslandSkin.Glass;
             var perf = AppearancePolicy.ParsePerformance(settings.PerformanceMode);
             PerfAuto.IsChecked = perf == PerformanceProfile.Auto;
             PerfQuality.IsChecked = perf == PerformanceProfile.Quality;
@@ -175,7 +177,8 @@ public partial class SettingsWindow : Window
 
     void Skin_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_loading) _host.Skin(SkinGlass.IsChecked == true ? IslandSkin.Glass : IslandSkin.Default);
+        if (!_loading && sender is RadioButton { Tag: string tag } && Enum.TryParse<IslandSkin>(tag, out var skin))
+            _host.Skin(skin);
     }
     void Perf_Changed(object sender, RoutedEventArgs e)
     {

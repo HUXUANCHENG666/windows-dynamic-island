@@ -73,7 +73,7 @@ public partial class ExpandedTimerView : UserControl
     public void ApplySkin(IslandSkin skin)
     {
         _skin = skin;
-        bool glass = skin == IslandSkin.Glass;
+        bool glass = AppearancePolicy.IsTranslucent(skin);
         StyleKey(Minus, _minusLook, glass, primary: false);
         StyleKey(Toggle, _toggleLook, glass, primary: true);
         StyleKey(Reset, _resetLook, glass, primary: false);
