@@ -331,7 +331,7 @@ public partial class LiveTranslateView : UserControl
                 };
                 row.Panel.Children.Add(row.Original);
             }
-            Ui.Text(row.Original, caption.Original);
+            Ui.Text(row.Original, caption.Original ?? "");
         }
         else if (row.Original is not null)
         {

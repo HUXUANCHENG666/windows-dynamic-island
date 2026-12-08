@@ -200,6 +200,7 @@ internal sealed class MemorySettings : ISettingsController
     public void Scale(double value) { Settings.IslandScale = value; Writes++; }
     public void Skin(IslandSkin skin) { Settings.IslandSkin = AppearancePolicy.ToSetting(skin); Writes++; }
     public void Direction(TranslateDirection value) { Settings.TranslateDirection = TranslatePolicy.ToSetting(value); Writes++; }
+    public void LiveLanguages(string source, string target) { Settings.LiveSourceLanguage = source; Settings.LiveTargetLanguage = target; Writes++; }
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles)
     {
         foreach (var profile in profiles) TranslateProviderSettings.Save(Settings, profile);
