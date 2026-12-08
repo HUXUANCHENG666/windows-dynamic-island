@@ -276,7 +276,10 @@ public class LiquidMotionTests
         Assert.False(GlassWork.ShouldCapture(moving: true, secondsSinceCapture: 1, captureInFlight: true));
         Assert.False(GlassWork.ShouldCapture(moving: true, secondsSinceCapture: 0.01, captureInFlight: false));
         Assert.True(GlassWork.ShouldCapture(moving: true, secondsSinceCapture: 0.05, captureInFlight: false));
-        Assert.True(GlassWork.ShouldCapture(moving: false, secondsSinceCapture: 0.02, captureInFlight: false));
+        Assert.True(GlassWork.ShouldCapture(moving: false, secondsSinceCapture: 0.04, captureInFlight: false));
+        // 磨砂时背后内容已经糊掉，捕获可以降到 1/12。
+        Assert.False(GlassWork.ShouldCapture(moving: false, resizing: false, secondsSinceCapture: 0.04, captureInFlight: false, frosted: true));
+        Assert.True(GlassWork.ShouldCapture(moving: false, resizing: false, secondsSinceCapture: 0.09, captureInFlight: false, frosted: true));
         Assert.True(GlassWork.ShouldRefreshVisuals(moving: false, resizing: true));
         Assert.True(GlassWork.ShouldCapture(moving: false, resizing: true, secondsSinceCapture: 0, captureInFlight: false));
         Assert.False(GlassWork.ShouldCapture(moving: false, resizing: true, secondsSinceCapture: 0, captureInFlight: true));

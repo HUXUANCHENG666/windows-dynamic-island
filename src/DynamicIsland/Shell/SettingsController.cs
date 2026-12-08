@@ -21,6 +21,7 @@ internal interface ISettingsController
     void Scale(double value);
     void Skin(IslandSkin skin);
     void Direction(TranslateDirection direction);
+    void LiveLanguages(string source, string target);
     void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles);
     void Notifications();
     void Stealth();
@@ -42,6 +43,7 @@ internal sealed class IslandSettingsController(IslandWindow island) : ISettingsC
     public void Scale(double value) => island.SetIslandScale(value);
     public void Skin(IslandSkin skin) => island.SetIslandSkin(skin);
     public void Direction(TranslateDirection direction) => island.SetTranslateDirection(direction);
+    public void LiveLanguages(string source, string target) => island.SetLiveLanguages(source, target);
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles) => island.SetTranslateProviders(active, profiles);
     public void Notifications() => island.ToggleNotificationCenter();
     public void Stealth() => island.ToggleStealth();

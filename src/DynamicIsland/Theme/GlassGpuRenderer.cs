@@ -215,7 +215,7 @@ sealed class GlassGpuRenderer : IDisposable
         int sourceIslandH,
         double radius,
         LiquidSurface? surface,
-        bool moving, double dpi = 1, double sourceRadius = 0, double shiftX = 0, double shiftY = 0, long started = 0, long captureVersion = 0, double scaleX = 1, double scaleY = 1, LiquidOpticsFrame optics = default, bool liveInterior = false, GlassFrameGeometry geometry = default)
+        bool moving, double dpi = 1, double sourceRadius = 0, double shiftX = 0, double shiftY = 0, long started = 0, long captureVersion = 0, double scaleX = 1, double scaleY = 1, LiquidOpticsFrame optics = default, bool liveInterior = false, GlassFrameGeometry geometry = default, double frostSpread = 1)
     {
         if (!IsAvailable || islandW < 8 || islandH < 8)
             return false;
@@ -267,7 +267,8 @@ sealed class GlassGpuRenderer : IDisposable
                 LensBlendStart = (float)WaterLens.BlendStartBands,
                 LensBlendEnd = (float)WaterLens.BlendEndBands,
                 InnerAlpha = (float)LiquidRefraction.InnerAlpha,
-                StaticInterior = (float)LiquidOptics.StaticStrength
+                StaticInterior = (float)LiquidOptics.StaticStrength,
+                FrostSpread = (float)frostSpread
             };
             WriteConstants(data);
 
@@ -316,8 +317,9 @@ sealed class GlassGpuRenderer : IDisposable
             _pollTimer=CreateWaitableTimerEx(IntPtr.Zero,null,2,0x00100002); // HIGH_RESOLUTION; SYNCHRONIZE|MODIFY_STATE
         }
         if (_pollTimer == null || _pollTimer.IsInvalid) return false;
-        long due=-10_000;
-        return SetWaitableTimer(_pollTimer,ref due,0,IntPtr.Zero,IntPtr.Zero,false) && WaitForSingleObject(_pollTimer,8)==0;
+        // 只等 0.5ms：GPU 单帧只要 1.1ms，等满 1ms 在 174Hz 下等于每秒白耗 180ms 单核。
+        long due = -5_000;
+        return SetWaitableTimer(_pollTimer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false) && WaitForSingleObject(_pollTimer, 6) == 0;
     }
     [DllImport("kernel32.dll",EntryPoint="CreateWaitableTimerExW",CharSet=CharSet.Unicode)]
     static extern SafeWaitHandle CreateWaitableTimerEx(IntPtr attributes,string? name,uint flags,uint access);
@@ -542,6 +544,7 @@ sealed class GlassGpuRenderer : IDisposable
         public float LagScaleX, LagScaleY, InteriorGain, InteriorWarp;
         public float InteriorLive, LensMagnification, LensBlendStart, LensBlendEnd;
         public float InnerAlpha, StaticInterior;
+        public float FrostSpread;
     }
 
     const string ShaderSource = """
@@ -581,6 +584,7 @@ cbuffer Params : register(b0)
     float LensBlendEnd;
     float InnerAlpha;
     float StaticInterior;
+    float FrostSpread;
 };
 
 Texture2D PadTex : register(t0);
@@ -671,7 +675,8 @@ float4 ShadeColor(float2 p, float surface)
         return 0;
     float2 n = NormalOf(p, IslandW, IslandH, Radius);
     float light = max(0, n.x * -0.28 + n.y * -0.96);
-    float meniscus = along * 0.50;
+    // The crescent fades away from the light: no white line on the shadow side.
+    float meniscus = along * (0.12 + 0.38 * light);
     float specular = along * along * light;
     float caustic = along * clamp(surface, -1, 1);
     float alpha = saturate(meniscus * 0.42 + specular * 0.90 + max(0, caustic) * 0.36);
@@ -702,10 +707,20 @@ float4 SamplePad(float2 uv)
 {
     float2 p = Pad + (uv - Pad) * float2(ScaleX, ScaleY) + float2(ShiftX, ShiftY);
     if (any(p < 0) || any(p > float2(SrcW, SrcH) + 2 * Pad - 1)) return 0;
-    const float tap = 0.65;
+    // FrostSpread > 1 widens the sample radius, which blurs what is behind the glass.
+    float tap = 0.65 * FrostSpread;
     float4 c = PadTap(p) + PadTap(p + float2(tap, 0)) + PadTap(p - float2(tap, 0))
         + PadTap(p + float2(0, tap)) + PadTap(p - float2(0, tap));
-    return c.a > 1e-6 ? float4(c.rgb / c.a, saturate(c.a / 5)) : 0;
+    float taps = 5;
+    if (FrostSpread > 1.5)
+    {
+        // A wider cross leaves gaps between taps, so add the four diagonals.
+        float d = tap * 0.70710678;
+        c += PadTap(p + float2(d, d)) + PadTap(p + float2(-d, d))
+           + PadTap(p + float2(d, -d)) + PadTap(p + float2(-d, -d));
+        taps = 9;
+    }
+    return c.a > 1e-6 ? float4(c.rgb / c.a, saturate(c.a / taps)) : 0;
 }
 
 bool TryMap(float2 p, float2 slope, float surface, out float2 u, out float2 ru, out float2 bu, out float alpha)

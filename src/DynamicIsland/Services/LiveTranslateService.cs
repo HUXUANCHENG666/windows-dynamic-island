@@ -38,9 +38,11 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
     public bool IsRunning => _running;
     public event Action<LiveTranslateSnapshot>? Status;
     public event Action<int, string, string?, bool>? Transcript;
-    public void Start()
+    volatile string _sourceLanguage = "auto";
+    public void Start(string sourceLanguage = "auto")
     {
         if (_running) return;
+        _sourceLanguage = string.IsNullOrWhiteSpace(sourceLanguage) ? "auto" : sourceLanguage;
         _running = true;
         _owner.Start(RunSessionAsync);
     }
@@ -63,9 +65,20 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
         var queue = new RecognitionWorkQueue();
         var gate = new object();
         using var wake = new SemaphoreSlim(0, 1);
+        long lastAudioLog = 0;
         void Audio(float[] samples)
         {
             if (token.IsCancellationRequested) return;
+            // 每 3 秒记一次电平：区分"捕获到的是静音"和"有声音但识别没出结果"。
+            long now = Environment.TickCount64;
+            if (now - lastAudioLog >= 3000)
+            {
+                lastAudioLog = now;
+                double sum = 0;
+                for (int i = 0; i < samples.Length; i++) sum += samples[i] * samples[i];
+                double rms = samples.Length > 0 ? Math.Sqrt(sum / samples.Length) : 0;
+                Log.Info($"live-translate audio rms={rms:F4} blocks={samples.Length}");
+            }
             lock (gate)
             {
                 if (token.IsCancellationRequested) return;
@@ -100,8 +113,8 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
                 try
                 {
                     factory = WhisperFactory.FromPath(WhisperModelStore.FilePath);
-                    final = CreateProcessor(factory, accurate: true);
-                    stream = CreateProcessor(factory, accurate: false);
+                    final = CreateProcessor(factory, accurate: true, _sourceLanguage);
+                    stream = CreateProcessor(factory, accurate: false, _sourceLanguage);
                 }
                 catch (Exception ex)
                 {
@@ -173,10 +186,10 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
         ];
     }
 
-    static WhisperProcessor CreateProcessor(WhisperFactory factory, bool accurate)
+    static WhisperProcessor CreateProcessor(WhisperFactory factory, bool accurate, string language)
     {
         var builder = factory.CreateBuilder()
-            .WithLanguage("auto")
+            .WithLanguage(language)
             .WithThreads(Math.Max(1, Environment.ProcessorCount / 2))
             .WithMaxLastTextTokens(256)
             .WithTemperature(0);

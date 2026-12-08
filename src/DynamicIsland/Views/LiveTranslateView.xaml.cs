@@ -139,6 +139,8 @@ public partial class LiveTranslateView : UserControl
             IndeterminateBar.Visibility = Visibility.Collapsed;
     }
 
+    readonly List<CaptionRow> _rows = new();
+
     public void ShowCaptions(IReadOnlyList<LiveTranslateCaption> items)
     {
         _items = items;
@@ -152,31 +154,54 @@ public partial class LiveTranslateView : UserControl
         int? anchor = null; double within = 0;
         if (!_stickToEnd)
         {
-            foreach (FrameworkElement row in CaptionList.Children)
+            foreach (var row in _rows)
             {
-                double y = row.TranslatePoint(new Point(0, 0), CaptionList).Y;
-                if (y + row.ActualHeight <= keep) continue;
-                anchor = row.Tag as int?; within = keep - y; break;
+                double y = row.Panel.TranslatePoint(new Point(0, 0), CaptionList).Y;
+                if (y + row.Panel.ActualHeight <= keep) continue;
+                anchor = row.Id; within = keep - y; break;
             }
         }
         _programmaticScroll = true;
-        CaptionList.Children.Clear();
+
+        // 增量更新：识别在逐字刷新，之前每次清空重建整张表，会让所有行反复重绘，看起来在闪。
+        while (_rows.Count > items.Count)
+        {
+            CaptionList.Children.Remove(_rows[^1].Panel);
+            _rows.RemoveAt(_rows.Count - 1);
+        }
         for (int i = 0; i < items.Count; i++)
-            CaptionList.Children.Add(BuildRow(items[i], newest: i == items.Count - 1));
+        {
+            bool newest = i == items.Count - 1;
+            if (i < _rows.Count && _rows[i].Id == items[i].Id)
+            {
+                ApplyRow(_rows[i], items[i], newest);
+                continue;
+            }
+            // Id 顺序对不上（删除或插队）：从这一行起重建，避免错位。
+            while (_rows.Count > i)
+            {
+                CaptionList.Children.Remove(_rows[^1].Panel);
+                _rows.RemoveAt(_rows.Count - 1);
+            }
+            var built = BuildRow(items[i], newest);
+            CaptionList.Children.Add(built.Panel);
+            _rows.Add(built);
+        }
 
         CaptionScroll.UpdateLayout();
         if (_stickToEnd)
             QueueStickToEnd();
         else
         {
-            var row = CaptionList.Children.OfType<FrameworkElement>().FirstOrDefault(child => Equals(child.Tag, anchor));
-            RestoreOffset(row == null ? 0 : row.TranslatePoint(new Point(0, 0), CaptionList).Y + within);
+            var row = _rows.FirstOrDefault(r => r.Id == anchor);
+            RestoreOffset(row == null ? 0 : row.Panel.TranslatePoint(new Point(0, 0), CaptionList).Y + within);
         }
     }
 
     public void ClearSubtitle()
     {
         _items = null;
+        _rows.Clear();
         _programmaticScroll = true;
         CaptionList.Children.Clear();
         _stickToEnd = true;
@@ -246,9 +271,18 @@ public partial class LiveTranslateView : UserControl
         _programmaticScroll = false;
     }
 
-    FrameworkElement BuildRow(LiveTranslateCaption caption, bool newest)
+    sealed class CaptionRow
     {
-        var block = new StackPanel { Tag = caption.Id, Margin = new Thickness(0, 0, 0, newest ? 0 : 8) };
+        public required StackPanel Panel;
+        public required TextBlock Time;
+        public required TextBlock Text;
+        public TextBlock? Original;
+        public int Id;
+    }
+
+    CaptionRow BuildRow(LiveTranslateCaption caption, bool newest)
+    {
+        var panel = new StackPanel { Tag = caption.Id };
         var time = new TextBlock
         {
             FontFamily = TitleText.FontFamily,
@@ -260,30 +294,49 @@ public partial class LiveTranslateView : UserControl
         var text = new TextBlock
         {
             FontFamily = TitleText.FontFamily,
-            FontSize = newest ? (_vertical ? 15 : 16) : 13,
-            FontWeight = newest ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = newest ? Theme.Title : Theme.Artist,
             TextWrapping = TextWrapping.Wrap
         };
         Ui.Text(time, caption.Timestamp);
         Ui.Text(text, caption.Primary);
-        block.Children.Add(time);
-        block.Children.Add(text);
-        if (!string.IsNullOrWhiteSpace(caption.Original)
-            && !string.Equals(caption.Original, caption.Primary, StringComparison.Ordinal))
-        {
-            var original = new TextBlock
-            {
-                FontFamily = TitleText.FontFamily,
-                FontSize = 12,
-                Foreground = Theme.Quiet,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 2, 0, 0)
-            };
-            Ui.Text(original, caption.Original);
-            block.Children.Add(original);
-        }
+        panel.Children.Add(time);
+        panel.Children.Add(text);
+        var row = new CaptionRow { Panel = panel, Time = time, Text = text, Id = caption.Id };
+        ApplyRow(row, caption, newest);
+        return row;
+    }
 
-        return block;
+    /// <summary>只写文本和样式，不重建控件：TextBlock.Text 赋同值不会触发重绘，字幕才不会闪。</summary>
+    void ApplyRow(CaptionRow row, LiveTranslateCaption caption, bool newest)
+    {
+        Ui.Text(row.Time, caption.Timestamp);
+        Ui.Text(row.Text, caption.Primary);
+        row.Text.FontSize = newest ? (_vertical ? 15 : 16) : 13;
+        row.Text.FontWeight = newest ? FontWeights.SemiBold : FontWeights.Normal;
+        row.Text.Foreground = newest ? Theme.Title : Theme.Artist;
+        row.Panel.Margin = new Thickness(0, 0, 0, newest ? 0 : 8);
+
+        bool hasOriginal = !string.IsNullOrWhiteSpace(caption.Original)
+            && !string.Equals(caption.Original, caption.Primary, StringComparison.Ordinal);
+        if (hasOriginal)
+        {
+            if (row.Original is null)
+            {
+                row.Original = new TextBlock
+                {
+                    FontFamily = TitleText.FontFamily,
+                    FontSize = 12,
+                    Foreground = Theme.Quiet,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0)
+                };
+                row.Panel.Children.Add(row.Original);
+            }
+            Ui.Text(row.Original, caption.Original);
+        }
+        else if (row.Original is not null)
+        {
+            row.Panel.Children.Remove(row.Original);
+            row.Original = null;
+        }
     }
 }

@@ -106,6 +106,9 @@ public partial class SettingsWindow : Window
             DirAuto.IsChecked = direction == TranslateDirection.Auto;
             DirZhEn.IsChecked = direction == TranslateDirection.ChineseToEnglish;
             DirEnZh.IsChecked = direction == TranslateDirection.EnglishToChinese;
+            DirJaZh.IsChecked = direction == TranslateDirection.JapaneseToChinese;
+            SelectTag(LiveSourceLang, settings.LiveSourceLanguage);
+            SelectTag(LiveTargetLang, settings.LiveTargetLanguage);
             NoticeToggle.IsChecked = settings.NotificationCenter;
             StealthToggle.IsChecked = settings.Stealth;
             LiveToggle.IsChecked = _host.LiveOpen;
@@ -176,6 +179,25 @@ public partial class SettingsWindow : Window
     {
         if (!_loading) _host.Skin(SkinGlass.IsChecked == true ? IslandSkin.Glass : IslandSkin.Default);
     }
+    void LiveLang_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        _host.LiveLanguages(TagOf(LiveSourceLang), TagOf(LiveTargetLang));
+    }
+
+    static string TagOf(ComboBox box) => (box.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+
+    static void SelectTag(ComboBox box, string? tag)
+    {
+        foreach (ComboBoxItem item in box.Items)
+            if (string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                box.SelectedItem = item;
+                return;
+            }
+        box.SelectedIndex = 0;
+    }
+
     void Direction_Changed(object sender, RoutedEventArgs e)
     {
         if (!_loading && sender is RadioButton { Tag: string tag } && Enum.TryParse<TranslateDirection>(tag, out var direction))

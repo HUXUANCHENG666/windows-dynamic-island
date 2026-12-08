@@ -99,7 +99,8 @@ public static class IslandOutline
 
         var (nx, ny) = Normal(x, y, width, height, radius);
         double light = Math.Max(0, nx * -0.28 + ny * -0.96);
-        double meniscus = along * 0.50;
+        // 月牙跟着光向衰减：背光侧几乎不留白线，朝光侧保持原来的亮度。
+        double meniscus = along * (0.12 + 0.38 * light);
         double specular = along * along * light;
         double caustic = along * Math.Clamp(surface, -1, 1);
         double alpha = Math.Clamp(meniscus * 0.42 + specular * 0.90 + Math.Max(0, caustic) * 0.36, 0, 0.70);

@@ -15,8 +15,11 @@ public static class GlassWork
     /// <summary>拖动、甩出时完整屏幕捕获的最短间隔（秒）。</summary>
     public const double MovingCaptureSeconds = 1.0 / 60;
 
-    /// <summary>停稳后完整捕获的最短间隔（秒）。</summary>
-    public const double IdleCaptureSeconds = 1.0 / 60;
+    /// <summary>停稳后完整捕获的最短间隔（秒）。原来也是 1/60，每秒截 58 次桌面白烧 CPU。</summary>
+    public const double IdleCaptureSeconds = 1.0 / 30;
+
+    /// <summary>磨砂状态下背后内容已被柔化，细节看不出来，捕获可以再降一档。</summary>
+    public const double FrostedCaptureSeconds = 1.0 / 12;
 
     /// <summary>展开/收起改变尺寸时，上一次捕获一结束就再抓。</summary>
     public const double ResizeCaptureSeconds = 0;
@@ -50,13 +53,13 @@ public static class GlassWork
     public static bool ShouldCapture(bool moving, double secondsSinceCapture, bool captureInFlight) =>
         ShouldCapture(moving, resizing: false, secondsSinceCapture, captureInFlight);
 
-    public static bool ShouldCapture(bool moving, bool resizing, double secondsSinceCapture, bool captureInFlight)
+    public static bool ShouldCapture(bool moving, bool resizing, double secondsSinceCapture, bool captureInFlight, bool frosted = false)
     {
         if (captureInFlight)
             return false;
         double interval = resizing
             ? ResizeCaptureSeconds
-            : moving ? MovingCaptureSeconds : IdleCaptureSeconds;
+            : moving ? MovingCaptureSeconds : frosted ? FrostedCaptureSeconds : IdleCaptureSeconds;
         return secondsSinceCapture + CaptureSlackSeconds >= interval;
     }
 

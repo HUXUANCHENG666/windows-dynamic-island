@@ -62,20 +62,27 @@ public static class LiveTranslatePolicy
         return "autodetect";
     }
 
-    public static LiveTranslatePlan Plan(string? transcript, string? whisperLanguage)
+    public static LiveTranslatePlan Plan(string? transcript, string? whisperLanguage,
+        string sourceLanguage = "auto", string targetLanguage = "zh-CN")
     {
         if (!IsUsableTranscript(transcript))
             return new LiveTranslatePlan(LiveTranslateDecision.Empty, "", null);
 
         var text = Collapse(transcript!);
-        if (IsAlreadyChinese(text, whisperLanguage))
+        // 目标是中文、原文也是中文时不必再翻一遍；其余情况都要送翻译。
+        bool targetIsChinese = targetLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        if (targetIsChinese && IsAlreadyChinese(text, whisperLanguage))
             return new LiveTranslatePlan(LiveTranslateDecision.AlreadyChinese, ForIsland(text), null);
 
-        var request = TranslatePolicy.Build(text, TranslateDirection.EnglishToChinese);
-        if (request is null)
+        var built = TranslatePolicy.Build(text, TranslateDirection.Auto);
+        if (built is null)
             return new LiveTranslatePlan(LiveTranslateDecision.Empty, "", null);
 
-        var shaped = new TranslateRequest(request.Value.Text, MapSource(whisperLanguage), "zh-CN", request.Value.Clipped);
+        // auto 跟随识别出的语言；指定了就按用户选的音源语言，不让检测结果覆盖。
+        string source = string.Equals(sourceLanguage, "auto", StringComparison.OrdinalIgnoreCase)
+            ? MapSource(whisperLanguage)
+            : sourceLanguage;
+        var shaped = new TranslateRequest(built.Value.Text, source, targetLanguage, built.Value.Clipped);
         return new LiveTranslatePlan(LiveTranslateDecision.Translate, ForIsland(text), shaped);
     }
 

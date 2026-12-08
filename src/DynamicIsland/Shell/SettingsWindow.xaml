@@ -174,8 +174,35 @@
                                 </StackPanel>
                                 <StackPanel x:Name="TranslationPage" Visibility="Collapsed">
                                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,16,0"><TextBlock Text="实时翻译" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="使用现有音频转写与翻译功能。启动后在岛上查看字幕。" Style="{StaticResource Hint}"/></StackPanel><ToggleButton x:Name="LiveToggle" Grid.Column="1" Style="{StaticResource Switch}" Click="Live_Click" AutomationProperties.Name="实时翻译" VerticalAlignment="Top"/></Grid>
-                                    <TextBlock Text="翻译方向" Style="{StaticResource SectionTitle}"/>
-                                    <WrapPanel><RadioButton x:Name="DirAuto" GroupName="Direction" Content="自动" Tag="Auto" Checked="Direction_Changed"/><RadioButton x:Name="DirZhEn" GroupName="Direction" Content="中 → 英" Tag="ChineseToEnglish" Checked="Direction_Changed"/><RadioButton x:Name="DirEnZh" GroupName="Direction" Content="英 → 中" Tag="EnglishToChinese" Checked="Direction_Changed"/></WrapPanel>
+                                    <TextBlock Text="实时翻译语言" Style="{StaticResource SectionTitle}"/>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="音源语言（识别用）" Style="{StaticResource Hint}"/>
+                                            <ComboBox x:Name="LiveSourceLang" Margin="0,4,0,0" SelectionChanged="LiveLang_Changed" AutomationProperties.Name="音源语言">
+                                                <ComboBoxItem Tag="auto" Content="自动"/>
+                                                <ComboBoxItem Tag="en" Content="英语"/>
+                                                <ComboBoxItem Tag="ja" Content="日语"/>
+                                                <ComboBoxItem Tag="ko" Content="韩语"/>
+                                                <ComboBoxItem Tag="fr" Content="法语"/>
+                                                <ComboBoxItem Tag="de" Content="德语"/>
+                                                <ComboBoxItem Tag="es" Content="西班牙语"/>
+                                                <ComboBoxItem Tag="ru" Content="俄语"/>
+                                                <ComboBoxItem Tag="zh" Content="中文"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="译成" Style="{StaticResource Hint}"/>
+                                            <ComboBox x:Name="LiveTargetLang" Margin="0,4,0,0" SelectionChanged="LiveLang_Changed" AutomationProperties.Name="目标语言">
+                                                <ComboBoxItem Tag="zh-CN" Content="简体中文"/>
+                                                <ComboBoxItem Tag="en" Content="英语"/>
+                                                <ComboBoxItem Tag="ja" Content="日语"/>
+                                                <ComboBoxItem Tag="ko" Content="韩语"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="翻译方向（剪贴板翻译用）" Style="{StaticResource SectionTitle}"/>
+                                    <WrapPanel><RadioButton x:Name="DirAuto" GroupName="Direction" Content="自动" Tag="Auto" Checked="Direction_Changed"/><RadioButton x:Name="DirZhEn" GroupName="Direction" Content="中 → 英" Tag="ChineseToEnglish" Checked="Direction_Changed"/><RadioButton x:Name="DirEnZh" GroupName="Direction" Content="英 → 中" Tag="EnglishToChinese" Checked="Direction_Changed"/><RadioButton x:Name="DirJaZh" GroupName="Direction" Content="日 → 中" Tag="JapaneseToChinese" Checked="Direction_Changed"/></WrapPanel>
                                     <TextBlock Text="翻译接口" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel><RadioButton x:Name="ApiDefault" GroupName="Api" Tag="Default" Content="MyMemory · 免密钥" Checked="Api_Changed"/><RadioButton x:Name="ApiCustom" GroupName="Api" Tag="Custom" Content="OpenAI 兼容" Checked="Api_Changed"/><RadioButton x:Name="ApiLibre" GroupName="Api" Tag="Libre" Content="Libre · 自建" Checked="Api_Changed"/><RadioButton x:Name="ApiAzure" GroupName="Api" Tag="Azure" Content="Azure · F0" Checked="Api_Changed"/><RadioButton x:Name="ApiDeepL" GroupName="Api" Tag="DeepL" Content="DeepL · 额度" Checked="Api_Changed"/></WrapPanel>
                                     <TextBlock x:Name="ProviderHint" Style="{StaticResource Hint}"/>

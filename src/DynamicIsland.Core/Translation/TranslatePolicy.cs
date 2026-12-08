@@ -4,7 +4,8 @@ public enum TranslateDirection
 {
     Auto,
     ChineseToEnglish,
-    EnglishToChinese
+    EnglishToChinese,
+    JapaneseToChinese
 }
 
 /// <summary>上一句的原文与译文，作为下文语境一起发给模型。</summary>
@@ -25,6 +26,7 @@ public static class TranslatePolicy
     {
         "zh-en" => TranslateDirection.ChineseToEnglish,
         "en-zh" => TranslateDirection.EnglishToChinese,
+        "ja-zh" => TranslateDirection.JapaneseToChinese,
         _ => TranslateDirection.Auto
     };
 
@@ -32,6 +34,7 @@ public static class TranslatePolicy
     {
         TranslateDirection.ChineseToEnglish => "zh-en",
         TranslateDirection.EnglishToChinese => "en-zh",
+        TranslateDirection.JapaneseToChinese => "ja-zh",
         _ => "auto"
     };
 
@@ -64,21 +67,26 @@ public static class TranslatePolicy
     {
         int cjk = 0;
         int latin = 0;
+        int kana = 0;
         foreach (var c in text)
         {
             if (c is >= '\u4E00' and <= '\u9FFF')
                 cjk++;
             else if (c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'))
                 latin++;
+            else if (c is (>= '\u3040' and <= '\u30FF') or (>= '\u31F0' and <= '\u31FF'))
+                kana++;
         }
 
-        return cjk > 0 && cjk >= latin;
+        // 出现平假名/片假名就是日语：汉字再多也不能当成中文跳过翻译。
+        return kana == 0 && cjk > 0 && cjk >= latin;
     }
 
     public static (string Source, string Target) Pair(string text, TranslateDirection direction) => direction switch
     {
         TranslateDirection.ChineseToEnglish => ("zh-CN", "en"),
         TranslateDirection.EnglishToChinese => ("en", "zh-CN"),
+        TranslateDirection.JapaneseToChinese => ("ja", "zh-CN"),
         _ => LooksChinese(text) ? ("zh-CN", "en") : ("en", "zh-CN")
     };
 

@@ -29,6 +29,12 @@ public sealed class AppSettings
     public List<MonitorDock> Docks { get; set; } = new();
     public string TranslateDirection { get; set; } = "auto";
 
+    /// <summary>实时翻译的音源语言：auto 跟随识别结果，其余为 en/ja/ko/zh 等，同时用于识别。</summary>
+    public string LiveSourceLanguage { get; set; } = "auto";
+
+    /// <summary>实时翻译要译成的语言，必填；zh-CN 为简体中文。</summary>
+    public string LiveTargetLanguage { get; set; } = "zh-CN";
+
     /// <summary>实时翻译用的接口：default 为 MyMemory，custom 为 OpenAI 兼容的对话接口。会记住。</summary>
     public string TranslateApi { get; set; } = "default";
 

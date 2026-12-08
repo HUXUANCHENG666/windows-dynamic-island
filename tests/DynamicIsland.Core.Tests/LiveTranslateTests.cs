@@ -447,7 +447,7 @@ public class LiveTranslateTests
         Assert.Equal(IslandMetrics.VLiveTranslateH, vertical.Height);
         Assert.True(horizontal.Radius > 0);
         Assert.True(vertical.Radius > 0);
-        Assert.Equal(424, IslandMetrics.LiveTranslateW);
+        Assert.Equal(600, IslandMetrics.LiveTranslateW);
         Assert.Equal(300, IslandMetrics.LiveTranslateH);
         Assert.Equal(228, IslandMetrics.VLiveTranslateW);
         Assert.Equal(460, IslandMetrics.VLiveTranslateH);

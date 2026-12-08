@@ -62,7 +62,8 @@ public static class GlassSample
     public const double TapRadius = 0.65;
     public static int Footprint(int[] pixels, int width, int height, double u, double v,
         int sourceW, int sourceH, int targetW, int targetH, int pad, double sourceRadius = -1,
-        double dpi = 1, double shiftX = 0, double shiftY = 0, bool screenCoordinates = false, double scaleX = 1, double scaleY = 1)
+        double dpi = 1, double shiftX = 0, double shiftY = 0, bool screenCoordinates = false, double scaleX = 1, double scaleY = 1,
+        double spread = 1)
     {
         if (width < 1 || height < 1 || pixels.Length < (long)width * height) return 0;
         if (screenCoordinates)
@@ -80,10 +81,21 @@ public static class GlassSample
                 : SafePadPoint(u, v, sourceW, sourceH, pad);
         }
         double a = 0, r = 0, g = 0, b = 0;
-        Tap(u, v); Tap(u - TapRadius, v); Tap(u + TapRadius, v);
-        Tap(u, v - TapRadius); Tap(u, v + TapRadius);
+        // spread 放大采样半径就是磨砂：半径越大，背后内容被平均得越彻底。
+        // spread > 1.5 时补上四个对角 tap，避免只加大半径导致采样点之间留下空隙。
+        double radius = TapRadius * (spread > 0 ? spread : 1);
+        int taps = 5;
+        Tap(u, v);
+        Tap(u - radius, v); Tap(u + radius, v); Tap(u, v - radius); Tap(u, v + radius);
+        if (spread > 1.5)
+        {
+            double diag = radius * 0.70710678;
+            Tap(u - diag, v - diag); Tap(u + diag, v - diag);
+            Tap(u - diag, v + diag); Tap(u + diag, v + diag);
+            taps = 9;
+        }
         if (a < 1e-6) return 0;
-        return ((int)Math.Clamp(Math.Round(a / 5 * 255), 0, 255) << 24) | ((int)Math.Round(r / a) << 16)
+        return ((int)Math.Clamp(Math.Round(a / taps * 255), 0, 255) << 24) | ((int)Math.Round(r / a) << 16)
             | ((int)Math.Round(g / a) << 8) | (int)Math.Round(b / a);
 
         void Tap(double x, double y)

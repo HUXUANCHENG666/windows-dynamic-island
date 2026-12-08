@@ -48,7 +48,7 @@ public static class IslandMetrics
     public const double CameraW = 392;
     public const double CameraH = 248;
 
-    public const double LiveTranslateW = 424;
+    public const double LiveTranslateW = 600;
     public const double LiveTranslateH = 300;
 
     public const double VerticalWindowWidth = 420;

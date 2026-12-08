@@ -14,6 +14,8 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
 {
     public const int Pad = LiquidRefraction.DefaultPad;
     readonly object _gate = new();
+    /// <summary>磨砂强度：翻译卡片打开时放大采样半径，让背后的画面柔化。</summary>
+    double _frostSpread = 1;
     readonly GlassCapture _capture = new();
     readonly GlassCaptureWorker _captureWorker;
     public GlassRefractionBuffer() { _captureWorker = new GlassCaptureWorker(_capture.Dispose); }
@@ -50,12 +52,12 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
 
     public bool TryPresent(int w, int h, double radius, LiquidSurface? surface, bool moving,
         double dpi = 1, int left = 0, int top = 0, double scaleX = 1, double scaleY = 1,
-        LiquidOpticsFrame optics = default)
+        LiquidOpticsFrame optics = default, double frostSpread = 1)
     {
         lock (_gate)
         {
             _view = new(w, h, left, top, scaleX, scaleY); _viewDpi = dpi;
-            _radius = radius; _moving = moving; _optics = optics;
+            _radius = radius; _moving = moving; _optics = optics; _frostSpread = frostSpread;
             _useField = surface != null;
             surface?.CopySnapshotTo(_field);
         }
@@ -106,7 +108,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
                     // 不完全覆盖也保留：越界样本为 0，总比整段没有玻璃好。
                 }
                 var submitted = new GlassFrameGeometry(w, h, left, top, scaleX, scaleY);
-                frame = Render(pad, w, h, radius, useField ? _field : null, moving, dpi, left, top, start, scaleX, scaleY, optics);
+                frame = Render(pad, w, h, radius, useField ? _field : null, moving, dpi, left, top, start, scaleX, scaleY, optics, _frostSpread);
                 // 有界、非阻塞回读。优先留下更接近本次提交几何的帧，避免把上一拍的旧光栅当成当前结果。
                 for (int i = 0; _gpu != null && i < 3; i++)
                 {
@@ -201,7 +203,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         GlassFrameGeometry.CanResample(Stopwatch.GetElapsedTime(pad.Started).TotalMilliseconds);
 
     GlassPixels? Render(CapturedPad? pad, int w, int h, double radius, LiquidSurface? field, bool moving,
-        double dpi, int left, int top, long start, double scaleX, double scaleY, LiquidOpticsFrame optics)
+        double dpi, int left, int top, long start, double scaleX, double scaleY, LiquidOpticsFrame optics, double frostSpread = 1)
     {
         long captured = pad?.Started ?? start;
         var geometry = new GlassFrameGeometry(w, h, left, top, scaleX, scaleY);
@@ -215,7 +217,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
             long submit = Stopwatch.GetTimestamp();
             bool healthy = _gpu.TryPresent(pad?.Pixels, pad == null ? 0 : pad.Width + 2 * Pad,
                 pad == null ? 0 : pad.Height + 2 * Pad, w, h, pad?.Width ?? w, pad?.Height ?? h,
-                radius, field, moving, dpi, pad?.Radius ?? radius, left - (pad?.Left ?? left), top - (pad?.Top ?? top), captured, pad?.Id ?? 0, scaleX, scaleY, optics, pad?.HasLiveInterior ?? false, geometry);
+                radius, field, moving, dpi, pad?.Radius ?? radius, left - (pad?.Left ?? left), top - (pad?.Top ?? top), captured, pad?.Id ?? 0, scaleX, scaleY, optics, pad?.HasLiveInterior ?? false, geometry, frostSpread);
             _stats.Time(3, submit);
             if (healthy)
             {
@@ -231,7 +233,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         bool live = pad?.HasLiveInterior ?? false;
         GlassCpuRenderer.Render(result.Pixels, ow, oh, w, h, radius, dpi, field,
             pad?.Pixels, pad?.Width ?? w, pad?.Height ?? h, pad?.Radius ?? radius,
-            left - (pad?.Left ?? left), top - (pad?.Top ?? top), scaleX, scaleY, optics, live);
+            left - (pad?.Left ?? left), top - (pad?.Top ?? top), scaleX, scaleY, optics, live, frostSpread);
         result.HasLiveInterior = live && GlassUnderlay.OutputHasOpaqueCenter(result.Pixels, ow, oh);
         return result;
     }

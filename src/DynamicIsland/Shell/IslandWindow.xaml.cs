@@ -451,6 +451,13 @@ public partial class IslandWindow : Window
         _settingsWindow.Show();
     }
 
+    public void SetLiveLanguages(string source, string target)
+    {
+        Settings.LiveSourceLanguage = string.IsNullOrWhiteSpace(source) ? "auto" : source.Trim();
+        Settings.LiveTargetLanguage = string.IsNullOrWhiteSpace(target) ? "zh-CN" : target.Trim();
+        SettingsStore.Save(Settings);
+    }
+
     public void SetTranslateDirection(DynamicIsland.Core.Translation.TranslateDirection direction)
     {
         Settings.TranslateDirection = DynamicIsland.Core.Translation.TranslatePolicy.ToSetting(direction);
@@ -1067,10 +1074,11 @@ public partial class IslandWindow : Window
         var optics = _optics.Frame(visualW / (double)pillWidth, visualH / (double)pillHeight);
         double age = _lastCaptureUtc == default ? double.MaxValue : (DateTime.UtcNow - _lastCaptureUtc).TotalSeconds;
         // Start capture first. Worker consumes its completion directly, not last tick's UI-dispatched pad.
-        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight) &&
+        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, _director.LiveTranslateOpen) &&
             _refraction.TryBeginCapture(pillLeft, pillTop, pillWidth, pillHeight, visualLeft, visualTop, visualW, visualH, radius * dpi, dpi))
             _lastCaptureUtc = DateTime.UtcNow;
-        if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics))
+        // 翻译卡片把玻璃调成磨砂：采样半径放大，背后的画面被柔化，字幕才压得住。
+        if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics, _director.LiveTranslateOpen ? 3.5 : 1))
             GlassSkin.UpdateRefraction(this, _refraction.Image, _refraction.Shade, _refraction.GpuImage);
 
     }
@@ -1657,7 +1665,7 @@ public partial class IslandWindow : Window
         LiveTranslateNotice.ShowStatus(LiveTranslateCopy.LoadingModel, working: true, progress: null, canCancel: false);
         Log.Info("live-translate start");
         _livePump.Start();
-        _liveTranslate.Start();
+        _liveTranslate.Start(Settings.LiveSourceLanguage);
         Nudge();
         await Task.CompletedTask;
     }
@@ -1702,8 +1710,8 @@ public partial class IslandWindow : Window
         LiveTranslateNotice.ShowCaptions(_liveCaptions.Items);
         if (!LiveTranslatePolicy.IsUsableTranscript(text)) { Log.Info($"live-translate skip unusable chars={text.Length}"); Nudge(); return; }
         string recognized = edit.Recognized;
-        var plan = LiveTranslatePolicy.Plan(recognized,
-            LiveTranslatePolicy.IsChineseLanguage(language) && !TranslatePolicy.LooksChinese(recognized) ? null : language);
+        var plan = LiveTranslatePolicy.Plan(recognized, language,
+            Settings.LiveSourceLanguage, Settings.LiveTargetLanguage);
         if (plan.Decision == LiveTranslateDecision.AlreadyChinese)
         {
             Log.Info($"live-translate skip chinese chars={recognized.Length}");

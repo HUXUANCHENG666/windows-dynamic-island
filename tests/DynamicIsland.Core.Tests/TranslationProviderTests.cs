@@ -109,6 +109,16 @@ public class TranslationProviderTests
     }
 
     [Fact]
+    public void LooksChinese_RejectsJapaneseWithKana()
+    {
+        // 假名既不算汉字也不算拉丁，之前会漏判成中文，导致日语字幕整段被跳过翻译。
+        Assert.False(TranslatePolicy.LooksChinese("これはテストです"));
+        Assert.False(TranslatePolicy.LooksChinese("東京の天気は晴れです"));
+        Assert.True(TranslatePolicy.LooksChinese("今天天气很好"));
+        Assert.True(TranslatePolicy.LooksChinese("这个功能现在可以用了"));
+    }
+
+    [Fact]
     public async Task Cache_ServesRepeatedTextWithoutSecondRequest()
     {
         int calls = 0;
