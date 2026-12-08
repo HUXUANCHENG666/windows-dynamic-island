@@ -106,11 +106,10 @@ internal static class Program
                 Check(scroll.ExtentWidth <= scroll.ViewportWidth + 1, "provider form no horizontal clipping: " + provider);
             }
             Click(w, "ApiRevert");
-            Get<Slider>(w, "ScaleSlider").Value = 125;
             Get<RadioButton>(w, "SkinGlass").IsChecked = true;
+            Get<RadioButton>(w, "PerfPowerSave").IsChecked = true;
             Get<RadioButton>(w, "DirZhEn").IsChecked = true;
-            Check(host.Settings.IslandScale == 1.25 && host.Settings.IslandSkin == "glass" && host.Settings.TranslateDirection == TranslatePolicy.ToSetting(TranslateDirection.ChineseToEnglish), "appearance and direction apply immediately");
-            Click(w, "ScaleReset"); Check(host.Settings.IslandScale == 1, "scale reset only resets scale");
+            Check(host.Settings.IslandSkin == "glass" && host.Settings.PerformanceMode == "powersave" && host.Settings.TranslateDirection == TranslatePolicy.ToSetting(TranslateDirection.ChineseToEnglish), "appearance, performance and direction apply immediately");
             foreach (RadioButton button in Get<WrapPanel>(w, "DockOptions").Children) button.IsChecked = true;
             Check(host.Anchor == DockAnchor.BottomRight, "all eight docking choices dispatch");
             ((RadioButton)Get<WrapPanel>(w, "MonitorOptions").Children[1]).IsChecked = true;
@@ -127,7 +126,7 @@ internal static class Program
             Check(!host.Settings.HideProcesses.Contains("newapp") && host.Settings.HideProcesses.Contains("existing"), "remove only selected process");
             foreach (string name in new[] { "ActTranslate", "ActRecall", "ActCamera", "ActLiveTranslate", "ActStopwatch", "ActFocus", "ActLog" }) Click(w, name);
             Check(host.Actions.SequenceEqual(new[] { "clipboard", "recall", "camera", "live", "stopwatch", "focus", "log" }), "all seven tool actions retained");
-            Check(Get<Button>(w, "ActLog").Focusable && Get<Slider>(w, "ScaleSlider").Focusable && Get<ToggleButton>(w, "LiveToggle").Focusable, "native controls keyboard-focusable");
+            Check(Get<Button>(w, "ActLog").Focusable && Get<RadioButton>(w, "PerfAuto").Focusable && Get<ToggleButton>(w, "LiveToggle").Focusable, "native controls keyboard-focusable");
             Get<RadioButton>(w, "ApiCustom").IsChecked = true;
             url.Text = "https://unsaved.invalid";
             w.Close();
@@ -197,10 +196,8 @@ internal sealed class MemorySettings : ISettingsController
     public List<string> Actions { get; } = [];
     public IReadOnlyList<SettingsMonitor> Monitors() => [new("DISPLAY1", "主显示器", true), new("DISPLAY2", "第二显示器", false)];
     public IReadOnlyList<string> RunningProcesses() => ["editor", "browser", "existing"];
-    public void Scale(double value) { Settings.IslandScale = value; Writes++; }
     public void Skin(IslandSkin skin) { Settings.IslandSkin = AppearancePolicy.ToSetting(skin); Writes++; }
     public void Performance(PerformanceProfile profile) { Settings.PerformanceMode = AppearancePolicy.ToSetting(profile); Writes++; }
-    public void LiveTranslateSize(double width, double height) { Settings.LiveTranslateWidth = width; Settings.LiveTranslateHeight = height; Writes++; }
     public void Direction(TranslateDirection value) { Settings.TranslateDirection = TranslatePolicy.ToSetting(value); Writes++; }
     public void LiveLanguages(string source, string target) { Settings.LiveSourceLanguage = source; Settings.LiveTargetLanguage = target; Writes++; }
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles)

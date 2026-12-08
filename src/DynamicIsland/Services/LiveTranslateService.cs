@@ -63,7 +63,7 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
 
     async Task RunSessionAsync(int epoch, CancellationToken token)
     {
-        using var recognizer = new WhisperRecognizer();
+        await using var recognizer = new WhisperRecognizer();
         await using var capture = new LoopbackCapture();
         using var stopCapture = token.Register(capture.RequestStop);
         var segmenter = new SpeechSegmenter();

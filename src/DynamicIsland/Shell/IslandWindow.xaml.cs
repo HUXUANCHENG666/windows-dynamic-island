@@ -75,10 +75,10 @@ public partial class IslandWindow : Window, IIslandShellActions
         _translation = new IslandTranslationCoordinator(this, settings, _director, services.Translator, services.LiveTranslate);
         _features = new IslandFeatureCoordinator(this, services, _director);
 
-        _animator.Scale = settings.IslandScale;
+        _animator.Scale = AppearancePolicy.DefaultScale;
         _animator.LiveTranslateWidth = settings.LiveTranslateWidth;
         _animator.LiveTranslateHeight = settings.LiveTranslateHeight;
-        var startupHost = IslandMetrics.HostDip(IslandOrientation.Horizontal, settings.IslandScale, settings.LiveTranslateWidth, settings.LiveTranslateHeight);
+        var startupHost = IslandMetrics.HostDip(IslandOrientation.Horizontal, AppearancePolicy.DefaultScale, settings.LiveTranslateWidth, settings.LiveTranslateHeight);
         Width = startupHost.Width;
         Height = startupHost.Height;
         FontFamily = new FontFamily(IslandFonts.Ui);
@@ -104,10 +104,9 @@ public partial class IslandWindow : Window, IIslandShellActions
         };
         LiveTranslateNotice.ResizeDelta += (dx, dy) =>
         {
-            double scale = Math.Max(0.5, Settings.IslandScale);
             bool centered = _drag.Anchor is DockAnchor.TopCenter or DockAnchor.BottomCenter;
-            double nextW = _resizeBaseW + (centered ? dx * 2 : dx) / scale;
-            double nextH = _resizeBaseH + dy / scale;
+            double nextW = _resizeBaseW + (centered ? dx * 2 : dx);
+            double nextH = _resizeBaseH + dy;
             SetLiveTranslateSize(nextW, nextH, save: false);
         };
         LiveTranslateNotice.ResizeCompleted += () =>

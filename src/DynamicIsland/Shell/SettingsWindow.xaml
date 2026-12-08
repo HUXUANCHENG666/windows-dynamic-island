@@ -156,14 +156,7 @@
                         <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,12" CanContentScroll="False" KeyboardNavigation.TabNavigation="Continue">
                             <Grid>
                                 <StackPanel x:Name="AppearancePage">
-                                    <TextBlock Text="岛的大小" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
-                                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Slider x:Name="ScaleSlider" Minimum="85" Maximum="140" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5" Margin="0,0,16,0" ValueChanged="Scale_Changed" AutomationProperties.Name="灵动岛大小百分比"/>
-                                        <TextBlock x:Name="ScaleValue" Grid.Column="1" MinWidth="45" VerticalAlignment="Center"/>
-                                        <Button x:Name="ScaleReset" Grid.Column="2" Content="还原" Margin="8,0,0,0" Click="ScaleReset_Click"/>
-                                    </Grid>
-                                    <TextBlock Text="按桌面比例调整，拖动和展开仍保持跟手。" Style="{StaticResource Hint}"/>
-                                    <TextBlock Text="皮肤" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="皮肤" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                                     <WrapPanel><RadioButton x:Name="SkinDefault" GroupName="Skin" Content="近黑 · 经典" Checked="Skin_Changed"/><RadioButton x:Name="SkinGlass" GroupName="Skin" Content="液态玻璃" Checked="Skin_Changed"/></WrapPanel>
                                     <TextBlock Text="玻璃使用局部多点折射；展开时反射薄边上限为 9 DIP，小岛自动限幅。" Style="{StaticResource Hint}"/>
                                     <TextBlock Text="性能档位（核显友好）" Style="{StaticResource SectionTitle}"/>
@@ -208,21 +201,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="实时翻译窗口大小（也可拖动卡片右下角直接调整）" Style="{StaticResource SectionTitle}"/>
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock Text="宽度" Foreground="#C3CCD7" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <Slider x:Name="LiveWidthSlider" Grid.Column="1" Minimum="420" Maximum="920" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="40" Margin="0,0,12,0" ValueChanged="LiveSize_Changed" AutomationProperties.Name="翻译窗口宽度"/>
-                                        <TextBlock x:Name="LiveWidthValue" Grid.Column="2" MinWidth="46" VerticalAlignment="Center"/>
-                                    </Grid>
-                                    <Grid Margin="0,0,0,4">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock Text="高度" Foreground="#C3CCD7" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <Slider x:Name="LiveHeightSlider" Grid.Column="1" Minimum="180" Maximum="560" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="40" Margin="0,0,12,0" ValueChanged="LiveSize_Changed" AutomationProperties.Name="翻译窗口高度"/>
-                                        <TextBlock x:Name="LiveHeightValue" Grid.Column="2" MinWidth="46" VerticalAlignment="Center"/>
-                                        <Button x:Name="LiveSizeReset" Grid.Column="3" Content="还原" Margin="8,0,0,0" Click="LiveSizeReset_Click"/>
-                                    </Grid>
-                                    <TextBlock Text="字幕区域会随宽高自适应重排，可显示更多译文与历史记录。" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="拖动实时翻译卡片右下角即可自由调整显示窗口大小，松手自动记住。" Style="{StaticResource Hint}"/>
                                     <TextBlock Text="翻译方向（剪贴板翻译用）" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel><RadioButton x:Name="DirAuto" GroupName="Direction" Content="自动" Tag="Auto" Checked="Direction_Changed"/><RadioButton x:Name="DirZhEn" GroupName="Direction" Content="中 → 英" Tag="ChineseToEnglish" Checked="Direction_Changed"/><RadioButton x:Name="DirEnZh" GroupName="Direction" Content="英 → 中" Tag="EnglishToChinese" Checked="Direction_Changed"/><RadioButton x:Name="DirJaZh" GroupName="Direction" Content="日 → 中" Tag="JapaneseToChinese" Checked="Direction_Changed"/></WrapPanel>
                                     <TextBlock Text="翻译接口" Style="{StaticResource SectionTitle}"/>

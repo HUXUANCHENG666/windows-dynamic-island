@@ -18,10 +18,8 @@ internal interface ISettingsController
     DockAnchor Anchor { get; }
     IReadOnlyList<SettingsMonitor> Monitors();
     IReadOnlyList<string> RunningProcesses();
-    void Scale(double value);
     void Skin(IslandSkin skin);
     void Performance(PerformanceProfile profile);
-    void LiveTranslateSize(double width, double height);
     void Direction(TranslateDirection direction);
     void LiveLanguages(string source, string target);
     void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles);
@@ -42,10 +40,8 @@ internal sealed class IslandSettingsController(IslandWindow island) : ISettingsC
     public bool LiveOpen => island.LiveTranslateIsOpen;
     public bool HasTranslation => island.HasStoredTranslation;
     public DockAnchor Anchor => island.CurrentAnchor;
-    public void Scale(double value) => island.SetIslandScale(value);
     public void Skin(IslandSkin skin) => island.SetIslandSkin(skin);
     public void Performance(PerformanceProfile profile) => island.SetPerformanceProfile(profile);
-    public void LiveTranslateSize(double width, double height) => island.SetLiveTranslateSize(width, height);
     public void Direction(TranslateDirection direction) => island.SetTranslateDirection(direction);
     public void LiveLanguages(string source, string target) => island.SetLiveLanguages(source, target);
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles) => island.SetTranslateProviders(active, profiles);
