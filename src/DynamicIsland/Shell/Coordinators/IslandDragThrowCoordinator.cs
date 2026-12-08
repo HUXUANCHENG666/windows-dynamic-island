@@ -140,7 +140,7 @@ internal sealed class IslandDragThrowCoordinator
         _settings.Docks ??= new();
         Anchor = DockStore.Recall(_settings.Docks, monitor.DeviceName);
         var orientation = Dock.OrientationOf(Anchor);
-        var host = IslandMetrics.HostDip(orientation, _animator.Scale);
+        var host = IslandMetrics.HostDip(orientation, _animator.Scale, _settings.LiveTranslateWidth, _settings.LiveTranslateHeight);
         _window.Width = host.Width;
         _window.Height = host.Height;
         if (orientation != Orientation)

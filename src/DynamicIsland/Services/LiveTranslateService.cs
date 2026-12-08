@@ -29,6 +29,7 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
     readonly AsyncSessionOwner _owner = new();
     volatile bool _running;
     volatile string _sourceLanguage = "auto";
+    volatile bool _lowPower;
 
     public LiveTranslateService(Dispatcher dispatcher)
     {
@@ -40,11 +41,12 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
     public event Action<LiveTranslateSnapshot>? Status;
     public event Action<int, string, string?, bool>? Transcript;
 
-    public void Start(string sourceLanguage = "auto")
+    public void Start(string sourceLanguage = "auto", bool lowPower = false)
     {
         if (_running)
             return;
         _sourceLanguage = string.IsNullOrWhiteSpace(sourceLanguage) ? "auto" : sourceLanguage;
+        _lowPower = lowPower;
         _running = true;
         _owner.Start(RunSessionAsync);
     }
@@ -103,7 +105,8 @@ sealed class LiveTranslateService : IDisposable, IAsyncDisposable
             var nativeError = await recognizer.EnsureLoadedAsync(
                 _sourceLanguage,
                 snapshot => Publish(epoch, snapshot),
-                token).ConfigureAwait(false);
+                token,
+                lowPower: _lowPower).ConfigureAwait(false);
             if (nativeError != null)
             {
                 Publish(epoch, new(LiveTranslatePhase.Error, nativeError, null, false));

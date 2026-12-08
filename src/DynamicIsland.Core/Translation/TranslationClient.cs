@@ -10,43 +10,111 @@ public sealed class TranslationClient : IDisposable
     readonly HttpClient _http;
     readonly object _gate = new();
     readonly Dictionary<TranslateApiKind, DateTimeOffset> _cooldowns = new();
-    /// <summary>识别会抖动：同一句常连着出两次（临时稿、终稿）。命中就不必再花一次请求。</summary>
-    readonly Dictionary<string, string> _cache = new(StringComparer.Ordinal);
+    /// <summary>LRU 译文缓存：识别抖动或重复句直接命中，按提供方隔离且淘汰最旧条目而非整表清空。</summary>
+    readonly Dictionary<string, LinkedListNode<(string Key, string Value)>> _cache = new(StringComparer.Ordinal);
+    readonly LinkedList<(string Key, string Value)> _cacheOrder = new();
     readonly bool _cacheEnabled;
-    const int CacheLimit = 128;
+    const int CacheLimit = 256;
+
     public TranslationClient(HttpMessageHandler? handler = null, bool cache = true)
     {
         _cacheEnabled = cache;
         _http = handler == null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) : new HttpClient(handler);
         _http.Timeout = TimeSpan.FromSeconds(35);
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("DynamicIsland/1.0");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("DynamicIsland/1.1");
     }
+
     public async Task<string> TranslateAsync(TranslateRequest request, TranslateApiOptions api, CancellationToken cancellation)
     {
         int budget = api.Kind == TranslateApiKind.Default ? 450 : 5000;
-        if (Encoding.UTF8.GetByteCount(request.Text) <= budget) return await TranslateOneAsync(request, api, cancellation).ConfigureAwait(false);
-        var output = new List<string>(); var chunk = new StringBuilder(); int bytes = 0;
-        foreach (var rune in request.Text.EnumerateRunes())
-        {
-            if (bytes + rune.Utf8SequenceLength > budget)
-            {
-                output.Add(await TranslateOneAsync(request with { Text = chunk.ToString() }, api, cancellation).ConfigureAwait(false));
-                chunk.Clear(); bytes = 0;
-            }
-            chunk.Append(rune.ToString()); bytes += rune.Utf8SequenceLength;
-        }
-        if (chunk.Length > 0) output.Add(await TranslateOneAsync(request with { Text = chunk.ToString() }, api, cancellation).ConfigureAwait(false));
+        if (Encoding.UTF8.GetByteCount(request.Text) <= budget)
+            return await TranslateOneAsync(request, api, cancellation).ConfigureAwait(false);
+
+        var chunks = SplitByUtf8Budget(request.Text, budget);
+        var output = new List<string>(chunks.Count);
+        foreach (var part in chunks)
+            output.Add(await TranslateOneAsync(request with { Text = part }, api, cancellation).ConfigureAwait(false));
         return string.Join(" ", output);
     }
+
+    /// <summary>按 UTF-8 字节上限分片，优先在换行、句末标点或空格处断开，避免把完整单词或句子硬截断。</summary>
+    public static IReadOnlyList<string> SplitByUtf8Budget(string text, int budget)
+    {
+        if (string.IsNullOrEmpty(text) || budget <= 0)
+            return Array.Empty<string>();
+        if (Encoding.UTF8.GetByteCount(text) <= budget)
+            return new[] { text };
+
+        var result = new List<string>();
+        var chunk = new StringBuilder();
+        int bytes = 0;
+        int lastBreakIdx = -1;
+        int lastBreakBytes = 0;
+        int minSoftBreakBytes = (int)(budget * 0.65);
+
+        foreach (var rune in text.EnumerateRunes())
+        {
+            int len = rune.Utf8SequenceLength;
+            if (bytes + len > budget && chunk.Length > 0)
+            {
+                if (lastBreakIdx > 0 && lastBreakBytes >= minSoftBreakBytes)
+                {
+                    string head = chunk.ToString(0, lastBreakIdx);
+                    string tail = chunk.ToString(lastBreakIdx, chunk.Length - lastBreakIdx);
+                    if (head.Length > 0)
+                        result.Add(head);
+                    chunk.Clear();
+                    chunk.Append(tail);
+                    bytes = Encoding.UTF8.GetByteCount(tail);
+                }
+                else
+                {
+                    result.Add(chunk.ToString());
+                    chunk.Clear();
+                    bytes = 0;
+                }
+                lastBreakIdx = -1;
+                lastBreakBytes = 0;
+            }
+
+            string s = rune.ToString();
+            chunk.Append(s);
+            bytes += len;
+            if (IsSoftBreak(rune))
+            {
+                lastBreakIdx = chunk.Length;
+                lastBreakBytes = bytes;
+            }
+        }
+
+        if (chunk.Length > 0)
+            result.Add(chunk.ToString());
+
+        return result;
+    }
+
+    static bool IsSoftBreak(Rune r)
+    {
+        int v = r.Value;
+        return v is '\n' or '\r' or ' ' or '\t'
+            or '.' or '!' or '?' or ';'
+            or '。' or '！' or '？' or '；' or '，' or ',';
+    }
+
     async Task<string> TranslateOneAsync(TranslateRequest request, TranslateApiOptions api, CancellationToken cancellation)
     {
         if (!TranslateApiPolicy.IsReady(api)) throw new InvalidOperationException("翻译源尚未配置完整。");
-        string cacheKey = request.Source + "|" + request.Target + "|" + request.Text;
-        lock (_gate) if (_cacheEnabled && _cache.TryGetValue(cacheKey, out var cached)) return cached;
-        lock (_gate) if (_cooldowns.TryGetValue(api.Kind, out var until) && until > DateTimeOffset.UtcNow)
-            throw new InvalidOperationException("翻译源限流或额度不足，请稍后再试；原文已保留。");
+        string cacheKey = $"{(int)api.Kind}|{request.Source}|{request.Target}|{request.Text.Trim()}";
+        if (_cacheEnabled && TryGetCache(cacheKey, out var cached))
+            return cached;
+
+        lock (_gate)
+        {
+            if (_cooldowns.TryGetValue(api.Kind, out var until) && until > DateTimeOffset.UtcNow)
+                throw new InvalidOperationException("翻译源限流或额度不足，请稍后再试；原文已保留。");
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        // 自定义接口背后多半是大模型，首包比 MyMemory 慢得多，用统一的 12 秒会误判成超时。
         int limitSeconds = api.Kind == TranslateApiKind.Custom ? TranslateApiPolicy.CustomTimeoutSeconds : 12;
         timeout.CancelAfter(TimeSpan.FromSeconds(limitSeconds));
         try
@@ -61,7 +129,6 @@ public sealed class TranslationClient : IDisposable
             }
             if (!response.IsSuccessStatusCode)
             {
-                // 把所有非 2xx 都归成"请求失败"会让用户没法判断是密钥、模型名还是额度问题。
                 int code = (int)response.StatusCode;
                 string hint = code switch
                 {
@@ -88,11 +155,7 @@ public sealed class TranslationClient : IDisposable
             if (string.IsNullOrWhiteSpace(result)) throw new InvalidOperationException("翻译源返回空结果；原文已保留。");
             result = result.Trim();
             if (_cacheEnabled)
-                lock (_gate)
-                {
-                    if (_cache.Count >= CacheLimit) _cache.Clear();
-                    _cache[cacheKey] = result;
-                }
+                PutCache(cacheKey, result);
             return result;
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
@@ -100,6 +163,44 @@ public sealed class TranslationClient : IDisposable
         catch (HttpRequestException) { throw new InvalidOperationException("翻译网络不可用；原文已保留。"); }
         catch (JsonException) { throw new InvalidOperationException("翻译源响应格式不可用；原文已保留。"); }
     }
+
+    bool TryGetCache(string key, out string value)
+    {
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out var node))
+            {
+                _cacheOrder.Remove(node);
+                _cacheOrder.AddFirst(node);
+                value = node.Value.Value;
+                return true;
+            }
+        }
+        value = "";
+        return false;
+    }
+
+    void PutCache(string key, string value)
+    {
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out var existing))
+            {
+                existing.Value = (key, value);
+                _cacheOrder.Remove(existing);
+                _cacheOrder.AddFirst(existing);
+                return;
+            }
+            if (_cache.Count >= CacheLimit && _cacheOrder.Last is { } oldest)
+            {
+                _cache.Remove(oldest.Value.Key);
+                _cacheOrder.RemoveLast();
+            }
+            var node = _cacheOrder.AddFirst((key, value));
+            _cache[key] = node;
+        }
+    }
+
     static HttpRequestMessage Build(TranslateRequest request, TranslateApiOptions api)
     {
         string source = request.Source.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh" : request.Source;
@@ -132,6 +233,7 @@ public sealed class TranslationClient : IDisposable
                 return new(HttpMethod.Get, "https://api.mymemory.translated.net/get?q=" + Uri.EscapeDataString(request.Text) + "&langpair=" + Uri.EscapeDataString(request.Source + "|" + request.Target));
         }
     }
+
     static string Parse(string body, TranslateApiKind kind)
     {
         if (kind == TranslateApiKind.Custom) return TranslateApiPolicy.ReadChatCompletion(body) ?? "";
@@ -150,5 +252,6 @@ public sealed class TranslationClient : IDisposable
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException or ArgumentOutOfRangeException)
         { throw new InvalidOperationException("翻译源响应缺少译文；原文已保留。"); }
     }
+
     public void Dispose() => _http.Dispose();
 }

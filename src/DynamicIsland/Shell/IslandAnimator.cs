@@ -22,6 +22,8 @@ sealed class IslandAnimator
     readonly Dictionary<IslandMode, Spring> _presence = new();
 
     public double Scale { get; set; } = AppearancePolicy.DefaultScale;
+    public double LiveTranslateWidth { get; set; } = AppearancePolicy.DefaultLiveTranslateWidth;
+    public double LiveTranslateHeight { get; set; } = AppearancePolicy.DefaultLiveTranslateHeight;
 
     public IslandAnimator()
     {
@@ -61,7 +63,7 @@ sealed class IslandAnimator
     {
         var frame = dot
             ? IslandMetrics.ScaledDot(Scale)
-            : IslandMetrics.FrameFor(mode, expanded, orientation, Scale);
+            : IslandMetrics.FrameFor(mode, expanded, orientation, Scale, LiveTranslateWidth, LiveTranslateHeight);
         _width.Target = frame.Width;
         _height.Target = frame.Height;
         _radius.Target = frame.Radius;
@@ -152,8 +154,7 @@ sealed class IslandAnimator
             translate.Width, translate.Height, snapW, snapH, fitMax);
         PlaceFixed(window.CameraNotice, Presence(IslandMode.Camera) * expandFade, openShift, allowBlur,
             camera.Width, camera.Height, snapW, snapH, fitMax);
-        PlaceFixed(window.LiveTranslateNotice, Presence(IslandMode.LiveTranslate) * expandFade, openShift, allowBlur,
-            live.Width, live.Height, snapW, snapH, fitMax);
+        PlaceFill(window.LiveTranslateNotice, Presence(IslandMode.LiveTranslate) * expandFade, openShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactMedia, Presence(IslandMode.Media) * collapseFade, shutShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactTimer, Presence(IslandMode.Timer) * collapseFade, shutShift, allowBlur, snapW, snapH);
         PlaceFill(window.VolumeNotice, Presence(IslandMode.Volume) * expandFade, openShift, allowBlur, snapW, snapH);

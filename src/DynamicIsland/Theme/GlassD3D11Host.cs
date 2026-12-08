@@ -12,10 +12,14 @@ namespace DynamicIsland.Visuals;
 /// </summary>
 internal static class GlassD3D11Host
 {
-    public static bool TryCreateDevice(out ID3D11Device? device, out ID3D11DeviceContext? context, bool warp = false)
+    public static bool TryCreateDevice(out ID3D11Device? device, out ID3D11DeviceContext? context, bool warp = false) =>
+        TryCreateDevice(out device, out context, out _, warp);
+
+    public static bool TryCreateDevice(out ID3D11Device? device, out ID3D11DeviceContext? context, out bool isIntegratedGpu, bool warp = false)
     {
         device = null;
         context = null;
+        isIntegratedGpu = false;
         FeatureLevel[] levels =
         {
             FeatureLevel.Level_11_1,
@@ -32,7 +36,10 @@ internal static class GlassD3D11Host
             out device,
             out context);
         if (result.Success && device != null && context != null)
+        {
+            isIntegratedGpu = !warp && DetectIntegratedGpu(device);
             return true;
+        }
 
         device?.Dispose();
         context?.Dispose();
@@ -57,7 +64,10 @@ internal static class GlassD3D11Host
                         continue;
                     result = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, flags, levels, out device, out context);
                     if (result.Success && device != null && context != null)
+                    {
+                        isIntegratedGpu = ClassifyIntegratedAdapter(desc.VendorId, desc.DedicatedVideoMemory);
                         return true;
+                    }
                     device?.Dispose();
                     context?.Dispose();
                     device = null;
@@ -66,6 +76,32 @@ internal static class GlassD3D11Host
             }
         }
 
+        return false;
+    }
+
+    static bool DetectIntegratedGpu(ID3D11Device device)
+    {
+        try
+        {
+            using var dxgiDevice = device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDevice.GetAdapter();
+            var desc = adapter.Description;
+            return ClassifyIntegratedAdapter(desc.VendorId, desc.DedicatedVideoMemory);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>核显通常独享显存低于 512MB（Intel 核显可能报告至 1GB 共享预留，独立 Arc 卡一般 >= 6GB）。</summary>
+    internal static bool ClassifyIntegratedAdapter(uint vendorId, nuint dedicatedVideoMemory)
+    {
+        ulong vram = dedicatedVideoMemory;
+        if (vram < 512UL * 1024 * 1024)
+            return true;
+        if (vendorId == 0x8086 && vram < 2UL * 1024 * 1024 * 1024)
+            return true;
         return false;
     }
 

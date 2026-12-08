@@ -46,6 +46,9 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     public ImageSource? Shade => null;
     public ImageSource? GpuImage => _visible && _gpuImage ? _bitmap : null;
     public bool AllowLiveInterior;
+    public PerformanceProfile PerformanceProfile { get; set; } = PerformanceProfile.Auto;
+    public bool IsIntegratedGpu => _gpu?.IsIntegratedGpu ?? false;
+    public bool EffectiveLowPower => GlassWork.IsLowPowerBudget(PerformanceProfile, IsIntegratedGpu);
     public bool HasVisibleGlass => _visible && _bitmap != null;
     public bool CaptureInFlight { get { lock (_gate) return _captureBusy; } }
     public void Clear()
@@ -215,9 +218,12 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         {
             _gpu = GlassGpuRenderer.TryCreate();
             if (_gpu == null) _retry = DateTime.UtcNow.AddSeconds(10);
+            else Log.Info($"glass gpu init integrated={_gpu.IsIntegratedGpu} low-power={EffectiveLowPower}");
         }
+        bool lowPower = EffectiveLowPower;
         if (_gpu != null)
         {
+            _gpu.LowPowerMode = lowPower;
             long submit = Stopwatch.GetTimestamp();
             bool healthy = _gpu.TryPresent(pad?.Pixels, pad == null ? 0 : pad.Width + 2 * Pad,
                 pad == null ? 0 : pad.Height + 2 * Pad, w, h, pad?.Width ?? w, pad?.Height ?? h,
@@ -231,7 +237,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
             }
             _gpu.Dispose(); _gpu = null; _retry = DateTime.UtcNow.AddSeconds(10);
         }
-        double scale = Math.Min(1, Math.Min(GlassWork.OutputLongSide(moving), pad?.HasLiveInterior == true ? GlassWork.CpuLiveOutputLongSide : GlassWork.IdleOutputLongSide) / (double)Math.Max(w, h));
+        double scale = Math.Min(1, Math.Min(GlassWork.OutputLongSide(moving), pad?.HasLiveInterior == true ? GlassWork.CpuLiveOutputCap(lowPower) : GlassWork.IdleOutputLongSide) / (double)Math.Max(w, h));
         int ow = Math.Max(8, (int)Math.Round(w * scale)), oh = Math.Max(8, (int)Math.Round(h * scale));
         var result = new GlassPixels(ow, oh, false, captured) { Geometry = geometry };
         bool live = pad?.HasLiveInterior ?? false;

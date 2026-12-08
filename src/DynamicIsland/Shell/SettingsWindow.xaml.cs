@@ -98,6 +98,14 @@ public partial class SettingsWindow : Window
             ScaleValue.Text = $"{ScaleSlider.Value:0}%";
             SkinGlass.IsChecked = AppearancePolicy.ParseSkin(settings.IslandSkin) == IslandSkin.Glass;
             SkinDefault.IsChecked = SkinGlass.IsChecked != true;
+            var perf = AppearancePolicy.ParsePerformance(settings.PerformanceMode);
+            PerfAuto.IsChecked = perf == PerformanceProfile.Auto;
+            PerfQuality.IsChecked = perf == PerformanceProfile.Quality;
+            PerfPowerSave.IsChecked = perf == PerformanceProfile.PowerSave;
+            LiveWidthSlider.Value = AppearancePolicy.ClampLiveTranslateWidth(settings.LiveTranslateWidth);
+            LiveHeightSlider.Value = AppearancePolicy.ClampLiveTranslateHeight(settings.LiveTranslateHeight);
+            LiveWidthValue.Text = $"{LiveWidthSlider.Value:0}";
+            LiveHeightValue.Text = $"{LiveHeightSlider.Value:0}";
             var direction = TranslatePolicy.Parse(settings.TranslateDirection);
             DirAuto.IsChecked = direction == TranslateDirection.Auto;
             DirZhEn.IsChecked = direction == TranslateDirection.ChineseToEnglish;
@@ -181,6 +189,23 @@ public partial class SettingsWindow : Window
     void Skin_Changed(object sender, RoutedEventArgs e)
     {
         if (!_loading) _host.Skin(SkinGlass.IsChecked == true ? IslandSkin.Glass : IslandSkin.Default);
+    }
+    void Perf_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_loading && sender is RadioButton { Tag: string tag } && Enum.TryParse<PerformanceProfile>(tag, out var profile))
+            _host.Performance(profile);
+    }
+    void LiveSize_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading) return;
+        LiveWidthValue.Text = $"{LiveWidthSlider.Value:0}";
+        LiveHeightValue.Text = $"{LiveHeightSlider.Value:0}";
+        _host.LiveTranslateSize(LiveWidthSlider.Value, LiveHeightSlider.Value);
+    }
+    void LiveSizeReset_Click(object sender, RoutedEventArgs e)
+    {
+        LiveWidthSlider.Value = AppearancePolicy.DefaultLiveTranslateWidth;
+        LiveHeightSlider.Value = AppearancePolicy.DefaultLiveTranslateHeight;
     }
     void LiveLang_Changed(object sender, SelectionChangedEventArgs e)
     {

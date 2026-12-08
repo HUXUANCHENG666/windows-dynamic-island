@@ -108,5 +108,21 @@
                 </Border>
             </Grid>
         </Border>
+        <Border x:Name="ResizeHandle"
+                Grid.Row="2"
+                Grid.RowSpan="2"
+                Width="18"
+                Height="18"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,-4,-4"
+                Background="Transparent"
+                Cursor="SizeNWSE"
+                ToolTip="拖动调整翻译窗口大小">
+            <Canvas Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False" Opacity="0.55">
+                <Line X1="4" Y1="11" X2="11" Y2="4" Stroke="#CCFFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                <Line X1="8" Y1="11" X2="11" Y2="8" Stroke="#CCFFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Canvas>
+        </Border>
     </Grid>
 </UserControl>

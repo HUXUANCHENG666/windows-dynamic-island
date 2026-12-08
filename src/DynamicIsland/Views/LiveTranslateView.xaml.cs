@@ -13,12 +13,17 @@ public partial class LiveTranslateView : UserControl
 {
     public event EventHandler? CloseRequested;
     public event EventHandler? CancelRequested;
+    public event Action? ResizeStarted;
+    public event Action<double, double>? ResizeDelta;
+    public event Action? ResizeCompleted;
 
     const double ScrollLine = 48;
 
     double? _progress;
     Storyboard? _indeterminate;
     bool _vertical;
+    bool _resizing;
+    Point _resizeOriginScreen;
     bool _stickToEnd = true;
     bool _programmaticScroll;
     bool _pendingStick;
@@ -58,6 +63,41 @@ public partial class LiveTranslateView : UserControl
         {
             e.Handled = true;
             CancelRequested?.Invoke(this, EventArgs.Empty);
+        };
+        ResizeHandle.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            _resizing = true;
+            _resizeOriginScreen = ResizeHandle.PointToScreen(e.GetPosition(ResizeHandle));
+            ResizeHandle.CaptureMouse();
+            ResizeStarted?.Invoke();
+        };
+        ResizeHandle.MouseMove += (_, e) =>
+        {
+            if (!_resizing)
+                return;
+            e.Handled = true;
+            var current = ResizeHandle.PointToScreen(e.GetPosition(ResizeHandle));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double dx = (current.X - _resizeOriginScreen.X) / Math.Max(0.5, dpi.DpiScaleX);
+            double dy = (current.Y - _resizeOriginScreen.Y) / Math.Max(0.5, dpi.DpiScaleY);
+            ResizeDelta?.Invoke(dx, dy);
+        };
+        ResizeHandle.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_resizing)
+                return;
+            e.Handled = true;
+            _resizing = false;
+            ResizeHandle.ReleaseMouseCapture();
+            ResizeCompleted?.Invoke();
+        };
+        ResizeHandle.LostMouseCapture += (_, _) =>
+        {
+            if (!_resizing)
+                return;
+            _resizing = false;
+            ResizeCompleted?.Invoke();
         };
         ShowStatus(LiveTranslateCopy.Listening, working: false, progress: null, canCancel: false);
     }

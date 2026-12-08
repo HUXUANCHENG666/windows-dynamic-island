@@ -41,6 +41,8 @@ public partial class IslandWindow : Window, IIslandShellActions
     bool _trackingLeave;
     bool _inPulse;
     bool _clipboardHooked;
+    double _resizeBaseW;
+    double _resizeBaseH;
     int _frameCount;
     double _frameWindow;
     TimeSpan _lastRender;
@@ -52,6 +54,7 @@ public partial class IslandWindow : Window, IIslandShellActions
     public bool HasStoredTranslation => _translation.HasStoredTranslation;
     internal DockAnchor CurrentAnchor => _drag.Anchor;
     internal bool IsShuttingDown => _shutdown;
+    internal bool EffectiveLowPower => _glass.EffectiveLowPower;
     public Geometry? HitGeometry { get; set; }
     public StreamGeometry? SlopGeometry { get; set; }
 
@@ -73,7 +76,9 @@ public partial class IslandWindow : Window, IIslandShellActions
         _features = new IslandFeatureCoordinator(this, services, _director);
 
         _animator.Scale = settings.IslandScale;
-        var startupHost = IslandMetrics.HostDip(IslandOrientation.Horizontal, settings.IslandScale);
+        _animator.LiveTranslateWidth = settings.LiveTranslateWidth;
+        _animator.LiveTranslateHeight = settings.LiveTranslateHeight;
+        var startupHost = IslandMetrics.HostDip(IslandOrientation.Horizontal, settings.IslandScale, settings.LiveTranslateWidth, settings.LiveTranslateHeight);
         Width = startupHost.Width;
         Height = startupHost.Height;
         FontFamily = new FontFamily(IslandFonts.Ui);
@@ -92,6 +97,24 @@ public partial class IslandWindow : Window, IIslandShellActions
         };
         _translation.WireViews();
         _features.WireServicesAndViews();
+        LiveTranslateNotice.ResizeStarted += () =>
+        {
+            _resizeBaseW = Settings.LiveTranslateWidth;
+            _resizeBaseH = Settings.LiveTranslateHeight;
+        };
+        LiveTranslateNotice.ResizeDelta += (dx, dy) =>
+        {
+            double scale = Math.Max(0.5, Settings.IslandScale);
+            bool centered = _drag.Anchor is DockAnchor.TopCenter or DockAnchor.BottomCenter;
+            double nextW = _resizeBaseW + (centered ? dx * 2 : dx) / scale;
+            double nextH = _resizeBaseH + dy / scale;
+            SetLiveTranslateSize(nextW, nextH, save: false);
+        };
+        LiveTranslateNotice.ResizeCompleted += () =>
+        {
+            SettingsStore.Save(Settings);
+            RefreshSettingsIfOpen();
+        };
 
         Opacity = 0;
         Left = SystemParameters.VirtualScreenLeft + Math.Max(0, (SystemParameters.PrimaryScreenWidth - Width) / 2);
@@ -173,11 +196,39 @@ public partial class IslandWindow : Window, IIslandShellActions
         Nudge();
     }
 
+    public void SetLiveTranslateSize(double width, double height, bool save = true)
+    {
+        width = AppearancePolicy.ClampLiveTranslateWidth(width);
+        height = AppearancePolicy.ClampLiveTranslateHeight(height);
+        bool changed = Math.Abs(Settings.LiveTranslateWidth - width) > 0.1
+            || Math.Abs(Settings.LiveTranslateHeight - height) > 0.1;
+        Settings.LiveTranslateWidth = width;
+        Settings.LiveTranslateHeight = height;
+        if (save)
+            SettingsStore.Save(Settings);
+        if (!changed && save)
+            return;
+        _animator.LiveTranslateWidth = width;
+        _animator.LiveTranslateHeight = height;
+        _animator.SetTarget(_director.Mode, _director.Expanded, _director.ShowAsDot, _drag.Orientation);
+        _drag.Position();
+        Nudge();
+    }
+
     public void SetIslandSkin(IslandSkin skin)
     {
         Settings.IslandSkin = AppearancePolicy.ToSetting(skin);
         SettingsStore.Save(Settings);
         _glass.ApplySkin(skin);
+        Nudge();
+    }
+
+    public void SetPerformanceProfile(PerformanceProfile profile)
+    {
+        Settings.PerformanceMode = AppearancePolicy.ToSetting(profile);
+        SettingsStore.Save(Settings);
+        _glass.ApplyPerformanceProfile(profile);
+        SyncLoops();
         Nudge();
     }
 
@@ -280,7 +331,9 @@ public partial class IslandWindow : Window, IIslandShellActions
         bool expanded = _director.Expanded && !_director.ShowAsDot;
         bool motion = _drag.IsMoving || !_glass.IsBounceSettled || _glass.IsGlassRippleActive;
         bool glass = _glass.IsGlassActive;
-        bool animate = glass || motion || EffectsPolicy.UseHighFrameRate(expanded, transitioning, waveform);
+        // 核显/节能模式下静置态不再锁死 60-174Hz 渲染循环，交给 80ms 节流周期刷新。
+        bool glassHighRate = glass && !_glass.EffectiveLowPower;
+        bool animate = glassHighRate || motion || EffectsPolicy.UseHighFrameRate(expanded, transitioning, waveform);
 
         if (animate && !_renderLive)
         {

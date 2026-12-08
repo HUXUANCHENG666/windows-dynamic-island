@@ -260,6 +260,8 @@ internal sealed class IslandTranslationCoordinator
             return false;
         if (_window.LiveTranslateNotice.CancelDownload.IsVisible && HitElement(_window.LiveTranslateNotice.CancelDownload, point))
             return false;
+        if (_window.LiveTranslateNotice.ResizeHandle.IsVisible && HitElement(_window.LiveTranslateNotice.ResizeHandle, point))
+            return true;
         return HitElement(_window.LiveTranslateNotice.CaptionScroll, point);
     }
 
@@ -423,7 +425,7 @@ internal sealed class IslandTranslationCoordinator
         _window.LiveTranslateNotice.ShowStatus(LiveTranslateCopy.LoadingModel, working: true, progress: null, canCancel: false);
         Log.Info("live-translate start");
         _livePump.Start();
-        _liveTranslate.Start(_settings.LiveSourceLanguage);
+        _liveTranslate.Start(_settings.LiveSourceLanguage, _window.EffectiveLowPower);
         _window.Nudge();
         return Task.CompletedTask;
     }

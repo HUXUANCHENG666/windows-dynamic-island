@@ -6,32 +6,48 @@ public readonly record struct LiveTranslationWork(int CaptionId, string Recogniz
 /// <summary>One in-flight request plus at most forty latest caption revisions. A new partial never cancels useful work.</summary>
 public sealed class LiveTranslationPump
 {
+    public const int MaxHistoryTurns = 3;
+
     readonly object _gate = new();
     readonly Dictionary<int, LiveTranslationWork> _pending = new();
+    readonly Queue<TranslateTurn> _history = new();
     LiveTranslationWork? _activeWork;
     readonly SemaphoreSlim _wake = new(0, 1);
     readonly AsyncSessionOwner _owner = new();
     readonly Func<TranslateRequest, TranslateApiOptions, CancellationToken, Task<string>> _translate;
     readonly Action<Action> _post;
-    readonly TimeSpan _interval;
+    readonly TimeSpan? _fixedInterval;
     public event Action<LiveTranslationWork, string>? Completed;
     public event Action<LiveTranslationWork>? Failed;
     public event Action<string>? Diagnostic;
-    /// <summary>上一句的原文与译文，作为下文语境；新会话开始时要清掉，免得串到别的视频。</summary>
-    TranslateTurn? _lastTurn;
 
     public LiveTranslationPump(Func<TranslateRequest, TranslateApiOptions, CancellationToken, Task<string>> translate, Action<Action> post, TimeSpan? interval = null)
     {
-        _translate = translate; _post = post; _interval = interval ?? TimeSpan.FromMilliseconds(800);
+        _translate = translate;
+        _post = post;
+        _fixedInterval = interval;
         _owner.Faulted += ex => Diagnostic?.Invoke(ex.GetType().Name);
     }
+
+    public static TimeSpan AdaptiveIntervalFor(TranslateApiKind kind) => kind switch
+    {
+        TranslateApiKind.Default => TimeSpan.FromMilliseconds(800),
+        _ => TimeSpan.FromMilliseconds(220)
+    };
+
     public int PendingCount { get { lock (_gate) return _pending.Count; } }
+
     public void Start()
     {
-        lock (_gate) { _pending.Clear(); _activeWork = null; }
-        _lastTurn = null; // 新会话从干净语境开始，别把上一段视频的句子带进来
+        lock (_gate)
+        {
+            _pending.Clear();
+            _activeWork = null;
+            _history.Clear(); // 新会话从干净语境开始，别把上一段视频的句子带进来
+        }
         _owner.Start(RunAsync); // cancellation registrations must not execute under the queue lock
     }
+
     public void Enqueue(LiveTranslationWork work)
     {
         lock (_gate)
@@ -42,6 +58,7 @@ public sealed class LiveTranslationPump
             if (_wake.CurrentCount == 0) _wake.Release();
         }
     }
+
     public void ChangeProvider(TranslateApiOptions api)
     {
         lock (_gate)
@@ -49,12 +66,15 @@ public sealed class LiveTranslationPump
             foreach (int id in _pending.Keys.ToArray()) _pending[id] = _pending[id] with { Api = api };
         }
     }
+
     public void Remove(int id) { lock (_gate) _pending.Remove(id); }
+
     public Task StopAsync(bool close = false)
     {
         lock (_gate) _pending.Clear();
         return _owner.StopAsync(close);
     }
+
     async Task RunAsync(int epoch, CancellationToken token)
     {
         while (true)
@@ -63,22 +83,33 @@ public sealed class LiveTranslationPump
             while (true)
             {
                 LiveTranslationWork work;
+                TranslateTurn[]? historySnapshot;
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
                     if (_pending.Count == 0) break;
-                    int id = _pending.Keys.First(); work = _pending[id]; _pending.Remove(id); _activeWork = work;
+                    int id = _pending.Keys.First();
+                    work = _pending[id];
+                    _pending.Remove(id);
+                    _activeWork = work;
+                    historySnapshot = _history.Count > 0 ? _history.ToArray() : null;
                 }
                 try
                 {
                     var request = work.Request;
-                    if (_lastTurn is { } previous)
-                        request = request with { History = new[] { previous } };
+                    if (historySnapshot != null)
+                        request = request with { History = historySnapshot };
                     string result = await _translate(request, work.Api, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     if (!string.IsNullOrWhiteSpace(result))
                     {
-                        _lastTurn = new TranslateTurn(request.Text, result.Trim());
+                        var trimmed = result.Trim();
+                        lock (_gate)
+                        {
+                            _history.Enqueue(new TranslateTurn(request.Text, trimmed));
+                            while (_history.Count > MaxHistoryTurns)
+                                _history.Dequeue();
+                        }
                         _post(() => { if (_owner.IsCurrent(epoch)) Completed?.Invoke(work, result); });
                     }
                     else _post(() => { if (_owner.IsCurrent(epoch)) Failed?.Invoke(work); });
@@ -86,11 +117,14 @@ public sealed class LiveTranslationPump
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
-                    Diagnostic?.Invoke(ex is InvalidOperationException ? "translate: " + ex.Message : ex.GetType().Name); // 只带我们自己写的提示，不含请求、端点、转写或密钥
+                    Diagnostic?.Invoke(ex is InvalidOperationException ? "translate: " + ex.Message : ex.GetType().Name);
                     _post(() => { if (_owner.IsCurrent(epoch)) Failed?.Invoke(work); });
                 }
                 finally { lock (_gate) _activeWork = null; }
-                await Task.Delay(_interval, token).ConfigureAwait(false);
+
+                var delay = _fixedInterval ?? AdaptiveIntervalFor(work.Api.Kind);
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay, token).ConfigureAwait(false);
             }
         }
     }

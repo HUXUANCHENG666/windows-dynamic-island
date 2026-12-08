@@ -166,6 +166,13 @@
                                     <TextBlock Text="皮肤" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel><RadioButton x:Name="SkinDefault" GroupName="Skin" Content="近黑 · 经典" Checked="Skin_Changed"/><RadioButton x:Name="SkinGlass" GroupName="Skin" Content="液态玻璃" Checked="Skin_Changed"/></WrapPanel>
                                     <TextBlock Text="玻璃使用局部多点折射；展开时反射薄边上限为 9 DIP，小岛自动限幅。" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="性能档位（核显友好）" Style="{StaticResource SectionTitle}"/>
+                                    <WrapPanel>
+                                        <RadioButton x:Name="PerfAuto" GroupName="Perf" Tag="Auto" Content="自动（核显节能）" Checked="Perf_Changed"/>
+                                        <RadioButton x:Name="PerfQuality" GroupName="Perf" Tag="Quality" Content="高画质" Checked="Perf_Changed"/>
+                                        <RadioButton x:Name="PerfPowerSave" GroupName="Perf" Tag="PowerSave" Content="核显节能" Checked="Perf_Changed"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="自动档会识别集成显卡并降低玻璃渲染分辨率与静置刷新率，同时减轻 Whisper 推理负担。" Style="{StaticResource Hint}"/>
                                     <TextBlock Text="显示器" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel x:Name="MonitorOptions"/>
                                     <TextBlock Text="停靠位置" Style="{StaticResource SectionTitle}"/>
@@ -201,6 +208,21 @@
                                             </ComboBox>
                                         </StackPanel>
                                     </Grid>
+                                    <TextBlock Text="实时翻译窗口大小（也可拖动卡片右下角直接调整）" Style="{StaticResource SectionTitle}"/>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="宽度" Foreground="#C3CCD7" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Slider x:Name="LiveWidthSlider" Grid.Column="1" Minimum="420" Maximum="920" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="40" Margin="0,0,12,0" ValueChanged="LiveSize_Changed" AutomationProperties.Name="翻译窗口宽度"/>
+                                        <TextBlock x:Name="LiveWidthValue" Grid.Column="2" MinWidth="46" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="高度" Foreground="#C3CCD7" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Slider x:Name="LiveHeightSlider" Grid.Column="1" Minimum="180" Maximum="560" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="40" Margin="0,0,12,0" ValueChanged="LiveSize_Changed" AutomationProperties.Name="翻译窗口高度"/>
+                                        <TextBlock x:Name="LiveHeightValue" Grid.Column="2" MinWidth="46" VerticalAlignment="Center"/>
+                                        <Button x:Name="LiveSizeReset" Grid.Column="3" Content="还原" Margin="8,0,0,0" Click="LiveSizeReset_Click"/>
+                                    </Grid>
+                                    <TextBlock Text="字幕区域会随宽高自适应重排，可显示更多译文与历史记录。" Style="{StaticResource Hint}"/>
                                     <TextBlock Text="翻译方向（剪贴板翻译用）" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel><RadioButton x:Name="DirAuto" GroupName="Direction" Content="自动" Tag="Auto" Checked="Direction_Changed"/><RadioButton x:Name="DirZhEn" GroupName="Direction" Content="中 → 英" Tag="ChineseToEnglish" Checked="Direction_Changed"/><RadioButton x:Name="DirEnZh" GroupName="Direction" Content="英 → 中" Tag="EnglishToChinese" Checked="Direction_Changed"/><RadioButton x:Name="DirJaZh" GroupName="Direction" Content="日 → 中" Tag="JapaneseToChinese" Checked="Direction_Changed"/></WrapPanel>
                                     <TextBlock Text="翻译接口" Style="{StaticResource SectionTitle}"/>

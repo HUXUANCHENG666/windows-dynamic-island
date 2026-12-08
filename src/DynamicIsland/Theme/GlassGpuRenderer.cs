@@ -38,6 +38,8 @@ sealed class GlassGpuRenderer : IDisposable
 
     public bool Skipped { get; private set; }
     public int Dropped => _readback.Dropped;
+    public bool IsIntegratedGpu { get; private set; }
+    public bool LowPowerMode { get; set; }
     public bool IsAvailable => !_disposed && !_lost && _device != null && _context != null && _ps != null;
     public GlassPixels? TakeFrame() => _readback.TakeFrame();
     public bool WaitForReadbackProbe() => _readback.WaitForReadbackProbe();
@@ -65,8 +67,9 @@ sealed class GlassGpuRenderer : IDisposable
 
     bool Initialize(bool warp = false)
     {
-        if (!GlassD3D11Host.TryCreateDevice(out _device, out _context, warp) || _device == null || _context == null)
+        if (!GlassD3D11Host.TryCreateDevice(out _device, out _context, out bool isIntegrated, warp) || _device == null || _context == null)
             return false;
+        IsIntegratedGpu = isIntegrated;
 
         bool shader5 = (int)_device.FeatureLevel >= (int)FeatureLevel.Level_11_0;
         if (!GlassD3D11Host.TryCompileShader("VSMain", shader5 ? "vs_5_0" : "vs_4_0", out var vsBlob)
@@ -132,7 +135,7 @@ sealed class GlassGpuRenderer : IDisposable
             Skipped = false;
             _readback.ResetFrameCounters();
             _readback.TryReadback(_context!);
-            var (outW, outH) = OutputSize(islandW, islandH);
+            var (outW, outH) = OutputSize(islandW, islandH, LowPowerMode);
             EnsureTarget(outW, outH);
 
             bool hasPad = pad != null && padW >= 2 && padH >= 2 && pad.Length >= padW * padH;
@@ -332,9 +335,9 @@ sealed class GlassGpuRenderer : IDisposable
         }
     }
 
-    static (int Width, int Height) OutputSize(int width, int height)
+    static (int Width, int Height) OutputSize(int width, int height, bool lowPower)
     {
-        int cap = GlassWork.GpuOutputLongSide;
+        int cap = GlassWork.GpuOutputCap(lowPower);
         double scale = Math.Min(1, cap / (double)Math.Max(width, height));
         return (Math.Max(8, (int)Math.Round(width * scale)), Math.Max(8, (int)Math.Round(height * scale)));
     }

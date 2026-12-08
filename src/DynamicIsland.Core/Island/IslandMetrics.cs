@@ -92,12 +92,21 @@ public static class IslandMetrics
     public static (double Width, double Height) HostDip(IslandOrientation orientation) =>
         HostDip(orientation, AppearancePolicy.DefaultScale);
 
-    public static (double Width, double Height) HostDip(IslandOrientation orientation, double scale)
+    public static (double Width, double Height) HostDip(IslandOrientation orientation, double scale) =>
+        HostDip(orientation, scale, LiveTranslateW, LiveTranslateH);
+
+    public static (double Width, double Height) HostDip(
+        IslandOrientation orientation,
+        double scale,
+        double liveTranslateWidth,
+        double liveTranslateHeight)
     {
         scale = AppearancePolicy.ClampScale(scale);
+        double liveW = AppearancePolicy.ClampLiveTranslateWidth(liveTranslateWidth);
+        double liveH = AppearancePolicy.ClampLiveTranslateHeight(liveTranslateHeight);
         var (width, height) = orientation == IslandOrientation.Vertical
-            ? (VerticalWindowWidth, VerticalWindowHeight)
-            : (WindowWidth, WindowHeight);
+            ? (VerticalWindowWidth, Math.Max(VerticalWindowHeight, Math.Max(VLiveTranslateH, liveH) + 140))
+            : (Math.Max(WindowWidth, liveW + 160), Math.Max(WindowHeight, liveH + 100));
         return (width * scale, height * scale);
     }
 
@@ -107,9 +116,20 @@ public static class IslandMetrics
     public static IslandFrame FrameFor(IslandMode mode, bool expanded, IslandOrientation orientation) =>
         FrameFor(mode, expanded, orientation, AppearancePolicy.DefaultScale);
 
-    public static IslandFrame FrameFor(IslandMode mode, bool expanded, IslandOrientation orientation, double scale)
+    public static IslandFrame FrameFor(IslandMode mode, bool expanded, IslandOrientation orientation, double scale) =>
+        FrameFor(mode, expanded, orientation, scale, LiveTranslateW, LiveTranslateH);
+
+    public static IslandFrame FrameFor(
+        IslandMode mode,
+        bool expanded,
+        IslandOrientation orientation,
+        double scale,
+        double liveTranslateWidth,
+        double liveTranslateHeight)
     {
-        var frame = orientation == IslandOrientation.Vertical ? Vertical(mode, expanded) : Horizontal(mode, expanded);
+        var frame = orientation == IslandOrientation.Vertical
+            ? Vertical(mode, expanded, liveTranslateHeight)
+            : Horizontal(mode, expanded, liveTranslateWidth, liveTranslateHeight);
         return Scale(frame, scale);
     }
 
@@ -123,7 +143,7 @@ public static class IslandMetrics
         return new IslandFrame(frame.Width * scale, frame.Height * scale, frame.Radius * scale, frame.CornerN);
     }
 
-    static IslandFrame Horizontal(IslandMode mode, bool expanded) => mode switch
+    static IslandFrame Horizontal(IslandMode mode, bool expanded, double liveTranslateWidth, double liveTranslateHeight) => mode switch
     {
         IslandMode.Idle => expanded
             ? Card(IdleExpandedW, IdleExpandedH, 46, 4.25)
@@ -139,11 +159,14 @@ public static class IslandMetrics
         IslandMode.Toast => Card(ToastW, ToastH, 40, 3.3),
         IslandMode.Translate => Card(TranslateW, TranslateH, 42, 4.1),
         IslandMode.Camera => Card(CameraW, CameraH, 48, 4.4),
-        IslandMode.LiveTranslate => Card(LiveTranslateW, LiveTranslateH, 42, 4.1),
+        IslandMode.LiveTranslate => Card(
+            AppearancePolicy.ClampLiveTranslateWidth(liveTranslateWidth),
+            AppearancePolicy.ClampLiveTranslateHeight(liveTranslateHeight),
+            42, 4.1),
         _ => Pill(IdleCompactW, IdleCompactH)
     };
 
-    static IslandFrame Vertical(IslandMode mode, bool expanded) => mode switch
+    static IslandFrame Vertical(IslandMode mode, bool expanded, double liveTranslateHeight) => mode switch
     {
         IslandMode.Idle => expanded
             ? Card(VIdleExpandedW, VIdleExpandedH, 40, 4.25)
@@ -159,7 +182,10 @@ public static class IslandMetrics
         IslandMode.Toast => Card(VToastW, VToastH, 36, 3.3),
         IslandMode.Translate => Card(VTranslateW, VTranslateH, 40, 4.1),
         IslandMode.Camera => Card(VCameraW, VCameraH, 44, 4.4),
-        IslandMode.LiveTranslate => Card(VLiveTranslateW, VLiveTranslateH, 40, 4.1),
+        IslandMode.LiveTranslate => Card(
+            VLiveTranslateW,
+            Math.Clamp(AppearancePolicy.ClampLiveTranslateHeight(liveTranslateHeight) + 160, 340, 660),
+            40, 4.1),
         _ => Pill(VIdleCompactW, VIdleCompactH)
     };
 

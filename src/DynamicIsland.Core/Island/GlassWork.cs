@@ -21,6 +21,15 @@ public static class GlassWork
     /// <summary>磨砂状态下背后内容已被柔化，细节看不出来，捕获可以再降一档。</summary>
     public const double FrostedCaptureSeconds = 1.0 / 12;
 
+    /// <summary>核显/节能模式下的拖动捕获间隔（30fps）。</summary>
+    public const double PowerSaveMovingCaptureSeconds = 1.0 / 30;
+
+    /// <summary>核显/节能模式下的静置捕获间隔（15fps）。</summary>
+    public const double PowerSaveIdleCaptureSeconds = 1.0 / 15;
+
+    /// <summary>核显/节能模式下的磨砂翻译捕获间隔（8fps）。</summary>
+    public const double PowerSaveFrostedCaptureSeconds = 1.0 / 8;
+
     /// <summary>展开/收起改变尺寸时，上一次捕获一结束就再抓。</summary>
     public const double ResizeCaptureSeconds = 0;
 
@@ -29,7 +38,22 @@ public static class GlassWork
     public const int IdleOutputLongSide = 640;
     public const int MovingOutputLongSide = 640;
     public const int CpuLiveOutputLongSide = 384; // full interior five-tap cost: bound CPU fallback
+    public const int PowerSaveCpuLiveOutputLongSide = 320;
     public const int GpuOutputLongSide = 1024;
+    public const int PowerSaveGpuOutputLongSide = 512; // 核显输出长边减半，像素着色量降至 25%
+
+    public static bool IsLowPowerBudget(PerformanceProfile profile, bool integratedGpu) => profile switch
+    {
+        PerformanceProfile.PowerSave => true,
+        PerformanceProfile.Quality => false,
+        _ => integratedGpu
+    };
+
+    public static int GpuOutputCap(bool lowPower) =>
+        lowPower ? PowerSaveGpuOutputLongSide : GpuOutputLongSide;
+
+    public static int CpuLiveOutputCap(bool lowPower) =>
+        lowPower ? PowerSaveCpuLiveOutputLongSide : CpuLiveOutputLongSide;
 
     /// <summary>有可用显卡时优先走 GPU 折射和高光。</summary>
     public static bool PreferGpu => true;
@@ -53,13 +77,16 @@ public static class GlassWork
     public static bool ShouldCapture(bool moving, double secondsSinceCapture, bool captureInFlight) =>
         ShouldCapture(moving, resizing: false, secondsSinceCapture, captureInFlight);
 
-    public static bool ShouldCapture(bool moving, bool resizing, double secondsSinceCapture, bool captureInFlight, bool frosted = false)
+    public static bool ShouldCapture(bool moving, bool resizing, double secondsSinceCapture, bool captureInFlight, bool frosted = false, bool lowPower = false)
     {
         if (captureInFlight)
             return false;
+        double movingInterval = lowPower ? PowerSaveMovingCaptureSeconds : MovingCaptureSeconds;
+        double frostedInterval = lowPower ? PowerSaveFrostedCaptureSeconds : FrostedCaptureSeconds;
+        double idleInterval = lowPower ? PowerSaveIdleCaptureSeconds : IdleCaptureSeconds;
         double interval = resizing
             ? ResizeCaptureSeconds
-            : moving ? MovingCaptureSeconds : frosted ? FrostedCaptureSeconds : IdleCaptureSeconds;
+            : moving ? movingInterval : frosted ? frostedInterval : idleInterval;
         return secondsSinceCapture + CaptureSlackSeconds >= interval;
     }
 

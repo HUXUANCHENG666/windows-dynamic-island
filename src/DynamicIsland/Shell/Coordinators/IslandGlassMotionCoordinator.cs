@@ -44,6 +44,12 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass
         && _window.GlassHost.Visibility == Visibility.Visible;
     public bool IsGlassRippleActive => IsGlassActive && !(_liquid.IsSettled && _optics.IsSettled);
+    public bool EffectiveLowPower => _refraction.EffectiveLowPower;
+
+    public void ApplyPerformanceProfile(PerformanceProfile profile)
+    {
+        _refraction.PerformanceProfile = profile;
+    }
 
     public IslandGlassMotionCoordinator(
         IslandWindow window,
@@ -89,6 +95,7 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         _window.PillStroke.Stroke = Theme.Hairline;
         _window.PillStroke.StrokeThickness = 1.6;
         _window.ContentHost.Background = Brushes.Transparent;
+        _refraction.PerformanceProfile = AppearancePolicy.ParsePerformance(_settings.PerformanceMode);
         ApplySkin(AppearancePolicy.ParseSkin(_settings.IslandSkin));
     }
 
@@ -254,7 +261,7 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         var optics = _optics.Frame(visualW / (double)pillWidth, visualH / (double)pillHeight);
         double age = _lastCaptureUtc == default ? double.MaxValue : (DateTime.UtcNow - _lastCaptureUtc).TotalSeconds;
 
-        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, _director.LiveTranslateOpen) &&
+        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, _director.LiveTranslateOpen, _refraction.EffectiveLowPower) &&
             _refraction.TryBeginCapture(pillLeft, pillTop, pillWidth, pillHeight, visualLeft, visualTop, visualW, visualH, radius * dpi, dpi))
             _lastCaptureUtc = DateTime.UtcNow;
 

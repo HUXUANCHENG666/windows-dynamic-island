@@ -18,7 +18,8 @@ internal sealed class WhisperRecognizer : IDisposable
     public async Task<string?> EnsureLoadedAsync(
         string sourceLanguage,
         Action<LiveTranslateSnapshot> publish,
-        CancellationToken token)
+        CancellationToken token,
+        bool lowPower = false)
     {
         bool retried = false;
         while (_factory == null)
@@ -37,8 +38,8 @@ internal sealed class WhisperRecognizer : IDisposable
             try
             {
                 _factory = WhisperFactory.FromPath(WhisperModelStore.FilePath);
-                _final = CreateProcessor(_factory, accurate: true, sourceLanguage);
-                _stream = CreateProcessor(_factory, accurate: false, sourceLanguage);
+                _final = CreateProcessor(_factory, accurate: true, sourceLanguage, lowPower);
+                _stream = CreateProcessor(_factory, accurate: false, sourceLanguage, lowPower);
             }
             catch (Exception ex)
             {
@@ -82,15 +83,16 @@ internal sealed class WhisperRecognizer : IDisposable
         ];
     }
 
-    static WhisperProcessor CreateProcessor(WhisperFactory factory, bool accurate, string language)
+    static WhisperProcessor CreateProcessor(WhisperFactory factory, bool accurate, string language, bool lowPower)
     {
+        int threads = Math.Clamp(Environment.ProcessorCount / 2, 2, lowPower ? 4 : 6);
         var builder = factory.CreateBuilder()
             .WithLanguage(language)
-            .WithThreads(Math.Max(1, Environment.ProcessorCount / 2))
+            .WithThreads(threads)
             .WithMaxLastTextTokens(256)
             .WithTemperature(0);
         if (accurate)
-            builder = builder.WithBeamSearchSamplingStrategy(beam => beam.WithBeamSize(3));
+            builder = builder.WithBeamSearchSamplingStrategy(beam => beam.WithBeamSize(lowPower ? 2 : 3));
         return builder.Build();
     }
 

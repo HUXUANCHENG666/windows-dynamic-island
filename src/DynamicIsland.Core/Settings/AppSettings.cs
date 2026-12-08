@@ -53,6 +53,15 @@ public sealed class AppSettings
     /// <summary>岛的皮肤：default 为原来的近黑实心，glass 为液态玻璃。会记住。</summary>
     public string IslandSkin { get; set; } = AppearancePolicy.DefaultSkinSetting;
 
+    /// <summary>实时翻译窗口自定义宽度（DIP，420~920）。会记住。</summary>
+    public double LiveTranslateWidth { get; set; } = AppearancePolicy.DefaultLiveTranslateWidth;
+
+    /// <summary>实时翻译窗口自定义高度（DIP，180~560）。会记住。</summary>
+    public double LiveTranslateHeight { get; set; } = AppearancePolicy.DefaultLiveTranslateHeight;
+
+    /// <summary>性能档位：auto（自动识别核显/独显）、quality（高画质）、powersave（核显节能）。会记住。</summary>
+    public string PerformanceMode { get; set; } = AppearancePolicy.DefaultPerformanceSetting;
+
     /// <summary>用户希望在岛上显示通知中心。默认关，允许之后才会去读。</summary>
     public bool NotificationCenter { get; set; }
 
