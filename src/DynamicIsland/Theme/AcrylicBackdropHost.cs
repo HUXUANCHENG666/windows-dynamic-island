@@ -6,16 +6,21 @@ namespace DynamicIsland.Visuals;
 
 /// <summary>
 /// 方案 1：Windows 原生 DWM Acrylic 毛玻璃伴生底层窗口。
-/// 紧贴在灵动岛主窗口正下方、完全点击穿透且不抢焦点，按每帧胶囊物理像素矩形与圆角同步裁剪，
-/// 零截屏、零 CPU 回读、核显几乎零负担，且在系统截屏/录屏中保持可见。
+/// 通过 DwmExtendFrameIntoClientArea(-1) + 透明黑刷（Sheet of Glass）+ SetWindowCompositionAttribute(Acrylic)
+/// + SetWindowRgn 精确圆角裁剪，在主窗口正下方呈现真实零截屏、零回读的系统级磨砂毛玻璃。
 /// </summary>
 internal sealed class AcrylicBackdropHost : IDisposable
 {
     const int WCA_ACCENT_POLICY = 19;
     const int ACCENT_DISABLED = 0;
     const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
+    const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    const int DWMWCP_DONOTROUND = 1;
     const int WS_POPUP = unchecked((int)0x80000000);
     const int SWP_HIDEWINDOW = 0x0080;
+    const int WM_ERASEBKGND = 0x0014;
+    const int WM_PAINT = 0x000F;
+    const int BLACK_BRUSH = 4;
 
     HwndSource? _source;
     bool _visible;
@@ -40,9 +45,21 @@ internal sealed class AcrylicBackdropHost : IDisposable
         bool sizeChanged = width != _lastW || height != _lastH || diam != _lastDiam;
         bool posChanged = left != _lastLeft || top != _lastTop;
 
+        if (sizeChanged)
+        {
+            IntPtr rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, diam, diam);
+            if (rgn != IntPtr.Zero)
+            {
+                if (SetWindowRgn(hwnd, rgn, true) == 0)
+                    DeleteObject(rgn);
+            }
+            _lastW = width;
+            _lastH = height;
+            _lastDiam = diam;
+        }
+
         if (!_visible || sizeChanged || posChanged)
         {
-            // 始终紧跟在 IslandWindow 正后方（Z 序），确保 WPF 矢量高光描边与文字叠在毛玻璃之上。
             NativeMethods.SetWindowPos(
                 hwnd,
                 ownerHwnd,
@@ -54,20 +71,6 @@ internal sealed class AcrylicBackdropHost : IDisposable
             _lastLeft = left;
             _lastTop = top;
             _visible = true;
-        }
-
-        if (sizeChanged)
-        {
-            IntPtr rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, diam, diam);
-            if (rgn != IntPtr.Zero)
-            {
-                // SetWindowRgn 成功后系统接管 HRGN 所有权；失败才需手动 DeleteObject。
-                if (SetWindowRgn(hwnd, rgn, true) == 0)
-                    DeleteObject(rgn);
-            }
-            _lastW = width;
-            _lastH = height;
-            _lastDiam = diam;
         }
     }
 
@@ -101,7 +104,44 @@ internal sealed class AcrylicBackdropHost : IDisposable
                 | NativeMethods.WS_EX_TOPMOST
         };
         _source = new HwndSource(parameters);
-        ApplyAcrylic(_source.Handle, enable: true);
+        _source.AddHook(WndProc);
+
+        IntPtr hwnd = _source.Handle;
+        // 1. 禁用 Win11 默认 8px 圆角和矩形阴影，完全交给 SetWindowRgn 裁成精确胶囊。
+        int cornerPref = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+
+        // 2. 将 DWM 玻璃帧扩展到整个客户区（Sheet of Glass），此时客户区纯黑(0,0,0)即全透明玻璃。
+        var margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+        // 3. 启用系统级 Acrylic 实时模糊（柔和 36% 暗冷色通透磨砂，无矩形边框）。
+        ApplyAcrylic(hwnd, enable: true);
+    }
+
+    IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_ERASEBKGND)
+        {
+            if (GetClientRect(hwnd, out var rc))
+                FillRect(wParam, ref rc, GetStockObject(BLACK_BRUSH));
+            handled = true;
+            return (IntPtr)1;
+        }
+
+        if (msg == WM_PAINT)
+        {
+            IntPtr hdc = BeginPaint(hwnd, out var ps);
+            if (hdc != IntPtr.Zero)
+            {
+                FillRect(hdc, ref ps.rcPaint, GetStockObject(BLACK_BRUSH));
+                EndPaint(hwnd, ref ps);
+            }
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        return IntPtr.Zero;
     }
 
     static void ApplyAcrylic(IntPtr hwnd, bool enable)
@@ -111,9 +151,10 @@ internal sealed class AcrylicBackdropHost : IDisposable
         var accent = new AccentPolicy
         {
             AccentState = enable ? ACCENT_ENABLE_ACRYLICBLURBEHIND : ACCENT_DISABLED,
-            AccentFlags = enable ? 2 : 0,
-            // AABBGGRR: 半透冷暗毛玻璃底色，深浅壁纸下白字都清晰且不发灰。
-            GradientColor = enable ? unchecked((int)0xA414100C) : 0
+            // AccentFlags = 0：不绘制矩形系统边框，只保留纯毛玻璃模糊层。
+            AccentFlags = 0,
+            // AABBGGRR: 0x5C (~36% 不透明) 柔和冷暗毛玻璃底色，让背后色彩清晰柔化透出。
+            GradientColor = enable ? unchecked((int)0x5C1A1410) : 0
         };
         int size = Marshal.SizeOf<AccentPolicy>();
         IntPtr ptr = Marshal.AllocHGlobal(size);
@@ -143,6 +184,7 @@ internal sealed class AcrylicBackdropHost : IDisposable
         if (_source != null)
         {
             ApplyAcrylic(_source.Handle, enable: false);
+            _source.RemoveHook(WndProc);
             _source.Dispose();
             _source = null;
         }
@@ -165,8 +207,32 @@ internal sealed class AcrylicBackdropHost : IDisposable
         public int SizeOfData;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Margins
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PaintStruct
+    {
+        public IntPtr hdc;
+        public int fErase;
+        public NativeMethods.RECT rcPaint;
+        public int fRestore;
+        public int fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
+    }
+
     [DllImport("user32.dll")]
     static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref Margins pMarInset);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("gdi32.dll")]
     static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
@@ -177,4 +243,21 @@ internal sealed class AcrylicBackdropHost : IDisposable
     [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    static extern IntPtr GetStockObject(int fnObject);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetClientRect(IntPtr hWnd, out NativeMethods.RECT lpRect);
+
+    [DllImport("user32.dll")]
+    static extern int FillRect(IntPtr hDC, ref NativeMethods.RECT lprc, IntPtr hbr);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr BeginPaint(IntPtr hwnd, out PaintStruct lpPaint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool EndPaint(IntPtr hWnd, ref PaintStruct lpPaint);
 }
