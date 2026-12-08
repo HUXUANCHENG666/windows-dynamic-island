@@ -30,7 +30,7 @@ sealed class BlackTrayMenu : Window
     bool _logged;
     DispatcherTimer? _arm;
 
-    public BlackTrayMenu(IslandWindow island)
+    public BlackTrayMenu(IIslandShellActions island)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;

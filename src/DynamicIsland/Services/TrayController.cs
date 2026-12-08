@@ -8,16 +8,16 @@ namespace DynamicIsland.Services;
 
 sealed class TrayController : IDisposable
 {
-    readonly IslandWindow _window;
+    readonly IIslandShellActions _shell;
     readonly HwndSource _source;
     BlackTrayMenu? _menu;
     IntPtr _icon;
     bool _added;
     long _openedAt = -1;
 
-    public TrayController(IslandWindow window)
+    public TrayController(IIslandShellActions shell)
     {
-        _window = window;
+        _shell = shell;
         var parameters = new HwndSourceParameters("DynamicIsland.Tray")
         {
             Width = 0,
@@ -63,7 +63,7 @@ sealed class TrayController : IDisposable
                 handled = true;
                 break;
             case TrayPointerAction.Primary:
-                _window.TrayClick();
+                _shell.TrayClick();
                 handled = true;
                 break;
         }
@@ -84,7 +84,7 @@ sealed class TrayController : IDisposable
         _menu = null;
         previous?.Close();
 
-        var menu = new BlackTrayMenu(_window);
+        var menu = new BlackTrayMenu(_shell);
         _menu = menu;
         menu.Closed += (_, _) =>
         {

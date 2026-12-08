@@ -17,6 +17,7 @@ using DynamicIsland.Core.Notifications;
 using DynamicIsland.Core.SystemState;
 using DynamicIsland.Core.Timer;
 using DynamicIsland.Core.Translation;
+using DynamicIsland.Hosting;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
 using DynamicIsland.Visuals;
@@ -24,22 +25,22 @@ using Microsoft.Win32;
 
 namespace DynamicIsland.Shell;
 
-public partial class IslandWindow : Window
+public partial class IslandWindow : Window, IIslandShellActions
 {
-    readonly AppSettingsHost _settings;
+    readonly IslandServices _services;
     readonly IslandDirector _director = new();
     readonly IslandAnimator _animator = new();
     readonly IslandTimer _timer = new();
-    readonly MediaService _media;
-    readonly VolumeService _volume;
-    readonly PowerService _power;
-    readonly NotificationCenterService _notifications;
-    readonly Translator _translator = new();
+    MediaService _media => _services.Media;
+    VolumeService _volume => _services.Volume;
+    PowerService _power => _services.Power;
+    NotificationCenterService _notifications => _services.Notifications;
+    Translator _translator => _services.Translator;
     readonly TranslateSession _translate = new();
-    readonly CameraSession _camera;
-    readonly LiveTranslateService _liveTranslate;
+    CameraSession _camera => _services.Camera;
+    LiveTranslateService _liveTranslate => _services.LiveTranslate;
     readonly LiveTranslateCaptionChain _liveCaptions = new();
-    readonly FullscreenWatcher _watcher = new();
+    FullscreenWatcher _watcher => _services.FullscreenWatcher;
     readonly DynamicIsland.Core.Media.TimelineEstimator _timeline = new();
     CancellationTokenSource? _translateCts;
     readonly LiveTranslationPump _livePump;
@@ -58,7 +59,7 @@ public partial class IslandWindow : Window
     bool _renderLive;
     bool _slowLive;
     bool _trackingLeave;
-    bool _servicesStarted;
+    bool _servicesStarted => _services.ServicesStarted;
     bool _inPulse;
     bool _positioning;
     bool _deviceOpen;
@@ -109,7 +110,7 @@ public partial class IslandWindow : Window
     double _wavePhase;
     DateTime _lastTimerSaveUtc;
 
-    public DynamicIsland.Core.Settings.AppSettings Settings => _settings.Settings;
+    public DynamicIsland.Core.Settings.AppSettings Settings => _services.Settings;
     public string? ForeignProcess { get; private set; }
     public bool CameraIsOpen => _deviceOpen || _director.CameraOpen || _director.Mode == IslandMode.Camera;
     public bool LiveTranslateIsOpen => _liveTranslate.IsRunning || _director.LiveTranslateOpen || _director.Mode == IslandMode.LiveTranslate;
@@ -117,11 +118,14 @@ public partial class IslandWindow : Window
     public StreamGeometry? SlopGeometry { get; set; }
 
     public IslandWindow(DynamicIsland.Core.Settings.AppSettings settings)
+        : this(new IslandServices(settings, Dispatcher.CurrentDispatcher))
     {
-        settings.Timer ??= new();
-        settings.HideProcesses ??= new();
-        settings.Docks ??= new();
-        _settings = new AppSettingsHost(settings);
+    }
+
+    internal IslandWindow(IslandServices services)
+    {
+        _services = services;
+        var settings = services.Settings;
         InitializeComponent();
         _refraction.FrameReady = () =>
         {
@@ -165,8 +169,6 @@ public partial class IslandWindow : Window
         _animator.SetTarget(_director.Mode, _director.Expanded, _director.ShowAsDot, _orientation);
         TranslateNotice.SetDirection(TranslatePolicy.Parse(settings.TranslateDirection));
 
-        _media = new MediaService(Dispatcher);
-        _camera = new CameraSession(Dispatcher);
         _camera.Frame += (pixels, width, height) => CameraNotice.SetFrame(pixels, width, height);
         _livePump = new LiveTranslationPump((request, api, token) => _translator.TranslateAsync(request, api, token), action =>
         {
@@ -193,12 +195,8 @@ public partial class IslandWindow : Window
             if (message.StartsWith("translate: ", StringComparison.Ordinal))
                 ShowTranslateFault(message["translate: ".Length..]);
         };
-        _liveTranslate = new LiveTranslateService(Dispatcher);
         _liveTranslate.Status += OnLiveTranslateStatus;
         _liveTranslate.Transcript += OnLiveTranslateTranscript;
-        _volume = new VolumeService(Dispatcher);
-        _power = new PowerService(Dispatcher);
-        _notifications = new NotificationCenterService(Dispatcher);
         _notifications.Arrived += (_, card) => ShowIncoming(card);
         _notifications.AccessLost += (_, access) => ExplainNotificationAccess(access, openSettings: false);
         _media.Changed += (_, _) => OnMedia();
@@ -229,13 +227,7 @@ public partial class IslandWindow : Window
 
     public async Task StartServicesAsync()
     {
-        _servicesStarted = true;
-        try { await _media.StartAsync(); }
-        catch (Exception ex) { Log.Error("media", ex); }
-        try { _volume.Start(); }
-        catch (Exception ex) { Log.Error("volume", ex); }
-        try { _power.Start(); }
-        catch (Exception ex) { Log.Error("power", ex); }
+        await _services.StartCoreAsync();
         if (Settings.NotificationCenter)
         {
             try { await EnableNotificationCenterAsync(prompt: false); }
@@ -430,10 +422,6 @@ public partial class IslandWindow : Window
         StopLiveTranslate(collapseUi: false);
         _tray?.Dispose();
         _tray = null;
-        _media.Dispose();
-        _volume.Dispose();
-        _power.Dispose();
-        _notifications.Dispose();
         Close();
     }
 
@@ -731,17 +719,14 @@ public partial class IslandWindow : Window
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         _translateCts?.Cancel();
         CancelLiveTranslations();
-        _notifications.Dispose();
         ReleaseCamera(collapseUi: false);
         StopLiveTranslate(collapseUi: false);
         try
         {
-            await Task.WhenAll(_liveTranslate.DisposeAsync().AsTask(), _livePump.StopAsync(close: true),
+            await Task.WhenAll(_services.DisposeAsync().AsTask(), _livePump.StopAsync(close: true),
                 _refraction.DisposeAsync().AsTask(), Task.WhenAll(_clipboardTasks.ToArray()));
         }
         catch (Exception ex) { Log.Info($"shutdown drain fault type={ex.GetType().Name}"); }
-        _watcher.Dispose();
-        _translator.Dispose();
         if (_clipboardHooked)
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -2148,11 +2133,5 @@ public partial class IslandWindow : Window
         if (!_timer.IsRunning || now - _lastTimerSaveUtc < TimeSpan.FromSeconds(15))
             return;
         SaveTimer();
-    }
-
-    sealed class AppSettingsHost
-    {
-        public AppSettingsHost(DynamicIsland.Core.Settings.AppSettings settings) => Settings = settings;
-        public DynamicIsland.Core.Settings.AppSettings Settings { get; }
     }
 }
