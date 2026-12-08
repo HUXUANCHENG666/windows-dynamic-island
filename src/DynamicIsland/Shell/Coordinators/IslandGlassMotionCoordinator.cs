@@ -267,6 +267,7 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
 
         if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics, _director.LiveTranslateOpen ? 3.5 : 1))
             GlassSkin.UpdateRefraction(_window, _refraction.Image, _refraction.Shade, _refraction.GpuImage);
+        GlassSkin.UpdateAdaptiveScrim(_window, _refraction.BackdropLuma, _director.LiveTranslateOpen);
     }
 
     static bool DockedTop(DockAnchor anchor) =>

@@ -7,14 +7,14 @@ using DynamicIsland.Shell;
 namespace DynamicIsland.Visuals;
 
 /// <summary>
-/// 液态玻璃只画在岛的超椭圆上。中间几乎透明，桌面从岛身透出来；
-/// 边缘月牙、高光和折射都按跑道形 / 圆角矩形的距离场来算，不再在中间单独画一块椭圆反光。
-/// 不改窗口整体透明度，也不铺近黑遮罩。不用 DropShadow，以免透明窗口掉进软件渲染。
+/// 液态玻璃只画在岛的圆角轮廓上：折射层 + 自适应柔和暗纱（浅色网页/实时翻译自动压暗保可读性，深色背景保持通透）。
+/// 已清理历史残留的 4 个隐藏光斑节点，减少视觉树与每帧变换开销。
 /// </summary>
 static class GlassSkin
 {
     static readonly Brush Body = MakeBody();
     static readonly Brush Rim = MakeRim();
+    static readonly Brush AdaptiveScrimBrush = MakeAdaptiveScrim();
 
     public static void Apply(IslandWindow window, IslandSkin skin)
     {
@@ -26,12 +26,11 @@ static class GlassSkin
             window.PillStroke.Stroke = Rim;
             window.PillStroke.StrokeThickness = 1.5;
             window.GlassHost.Visibility = Visibility.Visible;
-            window.GlassScrim.Fill = Brushes.Transparent;
+            window.GlassScrim.Fill = AdaptiveScrimBrush;
+            window.GlassScrim.Opacity = 0.14;
             window.GlassThickness.Fill = Brushes.Transparent;
             window.GlassSpecular.Fill = Brushes.Transparent;
             window.GlassLip.Fill = Brushes.Transparent;
-            HideBlobs(window);
-            // DropShadow 会把透明窗口整棵子树打回软件渲染，改由高光和淡描边保可读。
             window.ContentHost.Effect = null;
             RenderOptions.SetBitmapScalingMode(window.GlassShade, BitmapScalingMode.Fant);
             RenderOptions.SetBitmapScalingMode(window.GlassRefraction, BitmapScalingMode.Fant);
@@ -39,11 +38,9 @@ static class GlassSkin
         }
         else
         {
-            ResetShifts(window);
             window.GlassHost.Visibility = Visibility.Collapsed;
-            HideBlobs(window);
+            window.GlassScrim.Opacity = 0;
             UpdateRefraction(window, null, null);
-            SetFlow(window, 0, 0, false);
             window.Pill.Fill = Theme.IslandFill;
             window.PillStroke.Stroke = Theme.Hairline;
             window.PillStroke.StrokeThickness = 1.6;
@@ -58,36 +55,30 @@ static class GlassSkin
         window.GlassThickness.Data = geometry;
         window.GlassSpecular.Data = geometry;
         window.GlassLip.Data = geometry;
-        HideBlobs(window);
-        if (window.GlassHost.Visibility != Visibility.Visible || !animate)
-            ResetShifts(window);
     }
 
     public static void ApplySurface(IslandWindow window, LiquidSurface surface, double width, double height, double vx, double vy, bool moving)
     {
-        HideBlobs(window);
-        SetFlow(window, vx, vy, moving);
+        // 液态玻璃的高光与折射由 GPU/CPU 渲染器直接输出，无需再驱动死节点。
     }
 
-    static void HideBlobs(IslandWindow window)
+    /// <summary>
+    /// 按采样背景平均亮度（0~1）与是否处于实时翻译模式，平滑调整胶囊内柔和暗纱透明度：
+    /// 深色壁纸保持通透清水玻璃；纯白网页或字幕阅读时自动柔和压暗，保证白字清晰且无矩形内框。
+    /// </summary>
+    public static void UpdateAdaptiveScrim(IslandWindow window, double backdropLuma, bool frostedSubtitle)
     {
-        window.GlassBead.Visibility = Visibility.Collapsed;
-        window.GlassBlobA.Visibility = Visibility.Collapsed;
-        window.GlassBlobB.Visibility = Visibility.Collapsed;
-        window.GlassStreak.Visibility = Visibility.Collapsed;
-    }
-
-    static void ResetShifts(IslandWindow window)
-    {
-        window.GlassBeadShift.X = 0;
-        window.GlassBeadShift.Y = 0;
-        window.GlassBlobAShift.X = 0;
-        window.GlassBlobAShift.Y = 0;
-        window.GlassBlobBShift.X = 0;
-        window.GlassBlobBShift.Y = 0;
-        window.GlassStreakShift.X = 0;
-        window.GlassStreakShift.Y = 0;
-        SetFlow(window, 0, 0, false);
+        if (window.GlassHost.Visibility != Visibility.Visible)
+            return;
+        double luma = Math.Clamp(backdropLuma, 0, 1);
+        double brightBoost = Math.Clamp((luma - 0.34) / 0.56, 0, 1);
+        double target = frostedSubtitle
+            ? 0.36 + 0.20 * brightBoost
+            : 0.08 + 0.36 * brightBoost;
+        double current = window.GlassScrim.Opacity;
+        // 指数平滑过渡，避免滚动网页时背景明暗突变导致闪烁
+        double next = Math.Abs(target - current) < 0.01 ? target : current + (target - current) * 0.18;
+        window.GlassScrim.Opacity = next;
     }
 
     public static void UpdateRefraction(IslandWindow window, ImageSource? image, ImageSource? shade, ImageSource? gpu = null)
@@ -101,26 +92,6 @@ static class GlassSkin
         window.GlassShade.Visibility = !useGpu && shade != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    public static void SetFlow(IslandWindow window, double vx, double vy, bool moving)
-    {
-        double lagX = moving ? Math.Clamp(-vx * 0.028, -22, 22) : 0;
-        double lagY = moving ? Math.Clamp(-vy * 0.028, -22, 22) : 0;
-        window.GlassBeadLag.X = lagX * 0.45;
-        window.GlassBeadLag.Y = lagY * 0.45;
-        window.GlassBlobALag.X = lagX;
-        window.GlassBlobALag.Y = lagY;
-        window.GlassBlobBLag.X = lagX * 0.8;
-        window.GlassBlobBLag.Y = lagY * 0.8;
-        window.GlassStreakLag.X = lagX * 1.15;
-        window.GlassStreakLag.Y = lagY * 1.15;
-        window.GlassShadeLag.X = 0;
-        window.GlassShadeLag.Y = 0;
-        window.GlassRefractionLag.X = 0;
-        window.GlassRefractionLag.Y = 0;
-        window.GlassGpuLag.X = 0;
-        window.GlassGpuLag.Y = 0;
-    }
-
     static Brush MakeBody()
     {
         var brush = new LinearGradientBrush
@@ -128,7 +99,6 @@ static class GlassSkin
             StartPoint = new Point(0.28, 0),
             EndPoint = new Point(0.55, 1)
         };
-        // 中间几乎透明，只留一层很淡的冷色，避免再铺成半透色块。
         brush.GradientStops.Add(Stop(0x18, 0xF4, 0xFB, 0xFF, 0));
         brush.GradientStops.Add(Stop(0x0C, 0xD0, 0xE8, 0xF4, 0.20));
         brush.GradientStops.Add(Stop(0x06, 0xA8, 0xC8, 0xDC, 0.50));
@@ -145,9 +115,22 @@ static class GlassSkin
             StartPoint = new Point(0.05, 0),
             EndPoint = new Point(0.95, 1)
         };
-        brush.GradientStops.Add(Stop(0xA8, 0xF4, 0xFB, 0xFF, 0));
-        brush.GradientStops.Add(Stop(0x6A, 0xFF, 0xFF, 0xFF, 0.38));
-        brush.GradientStops.Add(Stop(0x52, 0xC8, 0xE4, 0xF4, 1));
+        brush.GradientStops.Add(Stop(0xB4, 0xF4, 0xFB, 0xFF, 0));
+        brush.GradientStops.Add(Stop(0x72, 0xFF, 0xFF, 0xFF, 0.38));
+        brush.GradientStops.Add(Stop(0x58, 0xC8, 0xE4, 0xF4, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    static Brush MakeAdaptiveScrim()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1)
+        };
+        brush.GradientStops.Add(Stop(0xD8, 0x0B, 0x10, 0x18, 0));
+        brush.GradientStops.Add(Stop(0xF0, 0x09, 0x0D, 0x14, 1));
         brush.Freeze();
         return brush;
     }

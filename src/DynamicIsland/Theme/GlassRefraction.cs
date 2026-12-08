@@ -37,6 +37,10 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     GlassFrameGeometry _shown;
     bool _shownLive;
     long _shownCapture, _minCapture;
+    long _renderedPadId;
+    GlassFrameGeometry _renderedView;
+    double _renderedDpi, _renderedRadius, _renderedFrost;
+    double _backdropLuma = 0.25;
     public Action? FrameReady;
     public Action<string>? Diagnostics;
     Task _renderTask = Task.CompletedTask, _captureTask = Task.CompletedTask;
@@ -45,6 +49,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     public ImageSource? Image => _visible && !_gpuImage ? _bitmap : null;
     public ImageSource? Shade => null;
     public ImageSource? GpuImage => _visible && _gpuImage ? _bitmap : null;
+    public double BackdropLuma { get { lock (_gate) return _backdropLuma; } }
     public bool AllowLiveInterior;
     public PerformanceProfile PerformanceProfile { get; set; } = PerformanceProfile.Auto;
     public bool IsIntegratedGpu => _gpu?.IsIntegratedGpu ?? false;
@@ -53,7 +58,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     public bool CaptureInFlight { get { lock (_gate) return _captureBusy; } }
     public void Clear()
     {
-        lock (_gate) { _epoch++; _minCapture = Stopwatch.GetTimestamp(); _ready?.Dispose(); _ready = null; _pad?.Dispose(); _pad = null; }
+        lock (_gate) { _epoch++; _minCapture = Stopwatch.GetTimestamp(); _renderedPadId = 0; _ready?.Dispose(); _ready = null; _pad?.Dispose(); _pad = null; }
         _bitmap = null; _visible = false; _shownLive = false;
     }
 
@@ -61,6 +66,7 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         double dpi = 1, int left = 0, int top = 0, double scaleX = 1, double scaleY = 1,
         LiquidOpticsFrame optics = default, double frostSpread = 1)
     {
+        bool surfaceSettled = surface == null || surface.IsSettled;
         lock (_gate)
         {
             _view = new(w, h, left, top, scaleX, scaleY); _viewDpi = dpi;
@@ -76,8 +82,19 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         lock (_gate)
         {
             if (_disposed) return false;
-            if (_renderBusy) { _renderQueued = true; _stats.Busy(); }
-            else if (w >= 8 && h >= 8) QueueRender_NoLock();
+            // 脏检查：静止、波纹与惯性已收敛、且捕获垫边/几何/DPI/圆角/磨砂均未变化时，跳过重复 GPU 着色，大幅降低核显占用。
+            bool clean = _visible && _bitmap != null
+                && !moving && !optics.IsActive && surfaceSettled
+                && _pad != null && _pad.Id == _renderedPadId
+                && _renderedView == _view
+                && Math.Abs(_renderedDpi - dpi) < 0.001
+                && Math.Abs(_renderedRadius - radius) < 0.1
+                && Math.Abs(_renderedFrost - frostSpread) < 0.01;
+            if (!clean)
+            {
+                if (_renderBusy) { _renderQueued = true; _stats.Busy(); }
+                else if (w >= 8 && h >= 8) QueueRender_NoLock();
+            }
         }
         if (_stats.Report() is { } report) { Log.Info(report); Diagnostics?.Invoke(report); }
         return updated;
@@ -152,7 +169,15 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
                             published = true;
                         }
                     }
-                    if (published) invokeReady = true;
+                    if (published)
+                    {
+                        _renderedPadId = pad?.Id ?? 0;
+                        _renderedView = view;
+                        _renderedDpi = dpi;
+                        _renderedRadius = radius;
+                        _renderedFrost = _frostSpread;
+                        invokeReady = true;
+                    }
                     if (!_disposed && epoch == _epoch && _renderQueued && _view.Width >= 8 && _view.Height >= 8)
                         QueueRender_NoLock();
                     else
@@ -204,6 +229,38 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
         { current.Dispose(); return candidate; }
         candidate.Dispose();
         return current;
+    }
+
+    static double EstimateLuma(CapturedPad pad)
+    {
+        int pw = pad.Width + 2 * Pad;
+        int ph = pad.Height + 2 * Pad;
+        if (pw < 4 || ph < 4 || pad.Pixels.Length < pw * ph)
+            return 0.25;
+        double sum = 0;
+        int count = 0;
+        // 4x4 稀疏采样，耗时微秒级，计算当前背景平均亮度（0~1）
+        for (int gy = 0; gy < 4; gy++)
+        {
+            int y = Pad + (int)((gy + 0.5) * pad.Height / 4.0);
+            y = Math.Clamp(y, 0, ph - 1);
+            int row = y * pw;
+            for (int gx = 0; gx < 4; gx++)
+            {
+                int x = Pad + (int)((gx + 0.5) * pad.Width / 4.0);
+                x = Math.Clamp(x, 0, pw - 1);
+                int bgra = pad.Pixels[row + x];
+                int a = (bgra >> 24) & 255;
+                if (a < 16)
+                    continue;
+                int r = (bgra >> 16) & 255;
+                int g = (bgra >> 8) & 255;
+                int b = bgra & 255;
+                sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                count++;
+            }
+        }
+        return count > 0 ? sum / count : 0.25;
     }
 
     static bool UsablePad(CapturedPad pad, int left, int top, int w, int h, double scaleX, double scaleY) =>
@@ -266,7 +323,15 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
             lock (_gate)
             {
                 ok = frame != null && !_disposed && epoch == _epoch;
-                if (ok) { _pad?.Dispose(); _pad = frame; }
+                if (ok)
+                {
+                    _pad?.Dispose();
+                    _pad = frame;
+                    _backdropLuma = EstimateLuma(frame!);
+                    // 新捕获就绪时若渲染工人空闲且已有有效视口，立即触发一次着色，避免等待下一次 80ms 慢周期。
+                    if (!_renderBusy && _view.Width >= 8 && _view.Height >= 8)
+                        QueueRender_NoLock();
+                }
                 else frame?.Dispose();
                 _captureBusy = false;
             }
