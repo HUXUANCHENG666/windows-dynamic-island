@@ -159,10 +159,10 @@
                                     <TextBlock Text="皮肤" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                                     <WrapPanel>
                                         <RadioButton x:Name="SkinDefault" GroupName="Skin" Tag="Default" Content="近黑 · 经典" Checked="Skin_Changed"/>
-                                        <RadioButton x:Name="SkinAcrylic" GroupName="Skin" Tag="Acrylic" Content="原生毛玻璃" Checked="Skin_Changed"/>
+                                        <RadioButton x:Name="SkinAcrylic" GroupName="Skin" Tag="Acrylic" Content="磨砂毛玻璃" Checked="Skin_Changed"/>
                                         <RadioButton x:Name="SkinGlass" GroupName="Skin" Tag="Glass" Content="液态玻璃" Checked="Skin_Changed"/>
                                     </WrapPanel>
-                                    <TextBlock Text="原生毛玻璃由系统 DWM 零截屏合成，核显几乎零负担；液态玻璃采用全 GPU 零回读真折射与 1.18× 水体透镜。" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="磨砂毛玻璃采用单窗口 320px 零回读奶油磨砂（极低核显占用、无扭曲）；液态玻璃保留 1.18× 水体透镜与边缘折射。" Style="{StaticResource Hint}"/>
                                     <TextBlock Text="性能档位（核显友好）" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel>
                                         <RadioButton x:Name="PerfAuto" GroupName="Perf" Tag="Auto" Content="自动（核显节能）" Checked="Perf_Changed"/>

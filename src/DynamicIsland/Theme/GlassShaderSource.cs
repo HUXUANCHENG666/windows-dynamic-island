@@ -280,6 +280,31 @@ float4 WaterColor(float2 p, float distance, float2 slope, float surface)
     return float4(c.rgb, 1) * a + shade * (1 - a);
 }
 
+float4 SampleFrostedAcrylic(float2 uv)
+{
+    float2 p = Pad + (uv - Pad) * float2(ScaleX, ScaleY) + float2(ShiftX, ShiftY);
+    if (any(p < 0) || any(p > float2(SrcW, SrcH) + 2 * Pad - 1)) return 0;
+    // 13-tap two-ring disk blur: combined with 320px downscale + Fant upscale, produces a creamy ~22px frosted blur.
+    float r1 = 2.6 * Dpi;
+    float r2 = 5.4 * Dpi;
+    float d2 = r2 * 0.70710678;
+    float4 c = PadTap(p) * 1.4
+        + PadTap(p + float2(r1, 0)) + PadTap(p - float2(r1, 0))
+        + PadTap(p + float2(0, r1)) + PadTap(p - float2(0, r1))
+        + PadTap(p + float2(r2, 0)) + PadTap(p - float2(r2, 0))
+        + PadTap(p + float2(0, r2)) + PadTap(p - float2(0, r2))
+        + PadTap(p + float2(d2, d2)) + PadTap(p + float2(-d2, d2))
+        + PadTap(p + float2(d2, -d2)) + PadTap(p + float2(-d2, -d2));
+    if (c.a <= 1e-6) return 0;
+    float3 rgb = c.rgb / c.a;
+    // macOS-style vibrancy: gently boost saturation so background colors glow softly through the frost.
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = saturate(lerp(float3(luma, luma, luma), rgb, 1.18));
+    // Soft frosted tint lift + subtle top glass sheen.
+    float a = saturate(c.a / 13.4);
+    return float4(rgb, a);
+}
+
 float4 PSMain(VSOut i) : SV_Target
 {
     // Quantize to the same integer-pixel centers the CPU renderer uses, avoiding
@@ -288,6 +313,17 @@ float4 PSMain(VSOut i) : SV_Target
     float2 uv = p / float2(IslandW, IslandH);
     float distance = SignedDistance(p, IslandW, IslandH, Radius);
     if (distance >= 0.5) return 0;
+    // FrostSpread >= 4.5 activates pure creamy frosted glass mode (no water lens or rim warp).
+    if (FrostSpread >= 4.5)
+    {
+        float4 frosted = HasPad > 0.5 ? SampleFrostedAcrylic(Pad + p) : float4(0.10, 0.12, 0.16, 0.78);
+        float rimMask = Smootherstep(-6.0 * Dpi, 0.0, distance);
+        float2 nrm = NormalOf(p, IslandW, IslandH, Radius);
+        float topSheen = rimMask * max(0, -nrm.y * 0.85 - nrm.x * 0.25) * 0.24;
+        float alpha = saturate(frosted.a * 0.94);
+        float3 col = frosted.rgb * alpha + float3(topSheen, topSheen, topSheen);
+        return float4(saturate(col), saturate(alpha + topSheen));
+    }
     float slopeX, slopeY;
     float surface = SampleField(uv, slopeX, slopeY);
     if (HasPad > 0.5 && InteriorLive > 0.5 && distance <= -RimBand(IslandW, IslandH))

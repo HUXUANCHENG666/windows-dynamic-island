@@ -148,7 +148,7 @@ sealed class GlassGpuRenderer : IDisposable
             bool zeroReadback = ZeroReadbackEnabled && !_isWarp;
             if (!zeroReadback)
                 _readback.TryReadback(_context!);
-            var (outW, outH) = OutputSize(islandW, islandH, LowPowerMode);
+            var (outW, outH) = OutputSize(islandW, islandH, LowPowerMode, frostSpread >= 4.5);
             EnsureTarget(outW, outH);
             if (zeroReadback)
                 zeroReadback = EnsureSharedTarget(outW, outH);
@@ -358,9 +358,10 @@ sealed class GlassGpuRenderer : IDisposable
         }
     }
 
-    static (int Width, int Height) OutputSize(int width, int height, bool lowPower)
+    static (int Width, int Height) OutputSize(int width, int height, bool lowPower, bool frostedAcrylic)
     {
-        int cap = GlassWork.GpuOutputCap(lowPower);
+        // 奶油磨砂模式降采样至 320px：配合 13-tap 着色与 Fant 放大更顺滑，且核显着色量降至 1/10。
+        int cap = frostedAcrylic ? 320 : GlassWork.GpuOutputCap(lowPower);
         double scale = Math.Min(1, cap / (double)Math.Max(width, height));
         return (Math.Max(8, (int)Math.Round(width * scale)), Math.Max(8, (int)Math.Round(height * scale)));
     }

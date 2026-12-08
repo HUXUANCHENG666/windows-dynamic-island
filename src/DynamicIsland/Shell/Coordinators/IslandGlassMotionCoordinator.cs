@@ -27,7 +27,6 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
     readonly LiquidSurface _liquid = new();
     readonly LiquidOptics _optics = new();
     readonly GlassRefractionBuffer _refraction = new();
-    readonly AcrylicBackdropHost _acrylic = new();
     readonly ScaleTransform _pillScale = new(1, 1);
     readonly DropShadowEffect _pillShadow;
     readonly BitmapCache _pillCache;
@@ -42,10 +41,15 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
     public bool IsMotionEffectsOff => _motionEffectsOff;
     public bool IsBounceSettled => _bounce.IsSettled;
     public bool IsGlassActive =>
-        AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass
+        AppearancePolicy.IsTranslucent(AppearancePolicy.ParseSkin(_settings.IslandSkin))
         && _window.GlassHost.Visibility == Visibility.Visible;
-    public bool IsGlassRippleActive => IsGlassActive && !(_liquid.IsSettled && _optics.IsSettled);
-    public bool EffectiveLowPower => _refraction.EffectiveLowPower;
+    public bool IsGlassRippleActive =>
+        AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass
+        && _window.GlassHost.Visibility == Visibility.Visible
+        && !(_liquid.IsSettled && _optics.IsSettled);
+    public bool EffectiveLowPower =>
+        AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Acrylic
+        || _refraction.EffectiveLowPower;
 
     public void ApplyPerformanceProfile(PerformanceProfile profile)
     {
@@ -106,16 +110,20 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         _window.ExpandedMedia.ApplySkin(skin);
         _window.ExpandedTimer.ApplySkin(skin);
         _window.TranslateNotice.ApplySkin(skin);
-        if (skin != IslandSkin.Acrylic)
-            _acrylic.Hide();
-        if (skin != IslandSkin.Glass)
+        if (!AppearancePolicy.IsTranslucent(skin))
         {
-            _window.Pill.Effect = skin == IslandSkin.Default ? _pillShadow : null;
+            _window.Pill.Effect = _pillShadow;
             _liquid.Reset();
             _optics.Reset();
             _liquidWasMoving = false;
             _refraction.Clear();
             GlassSkin.UpdateRefraction(_window, null, null);
+        }
+        else if (skin == IslandSkin.Acrylic)
+        {
+            _liquid.Reset();
+            _optics.Reset();
+            _liquidWasMoving = false;
         }
         SyncCaptureAffinity();
     }
@@ -187,32 +195,26 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         _pillScale.ScaleX = _bounce.ScaleX;
         _pillScale.ScaleY = _bounce.ScaleY;
 
-        bool glass = IsGlassActive;
-        bool acrylic = AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Acrylic;
+        bool translucent = IsGlassActive;
+        bool isLiquidGlass = AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass;
         bool released = !moving && _liquidWasMoving;
         _liquidWasMoving = moving;
-        if (acrylic)
+        if (translucent)
         {
-            UpdateAcrylicBackdrop(left, top, pillW, pillH, originX, originY);
-        }
-        else
-        {
-            _acrylic.Hide();
-        }
-        if (glass)
-        {
-            _liquid.EnsureSize(pillW, pillH);
-            double stretch = Math.Abs(_bounce.ScaleX - 1) + Math.Abs(_bounce.ScaleY - 1);
-            double sizePulse = Math.Abs(pillW - _glassPillW) + Math.Abs(pillH - _glassPillH);
-            if (_glassPillW > 0 && sizePulse > 1)
-                _liquid.InjectForce(0.5, 0.5, (float)Math.Min(0.28, sizePulse * 0.004), 0.42f);
-            _glassPillW = pillW;
-            _glassPillH = pillH;
-            _liquid.Step(dt, vx, vy, moving, released, stretch);
-            GlassSkin.ApplySurface(_window, _liquid, pillW, pillH, vx, vy, moving);
-
+            if (isLiquidGlass)
+            {
+                _liquid.EnsureSize(pillW, pillH);
+                double stretch = Math.Abs(_bounce.ScaleX - 1) + Math.Abs(_bounce.ScaleY - 1);
+                double sizePulse = Math.Abs(pillW - _glassPillW) + Math.Abs(pillH - _glassPillH);
+                if (_glassPillW > 0 && sizePulse > 1)
+                    _liquid.InjectForce(0.5, 0.5, (float)Math.Min(0.28, sizePulse * 0.004), 0.42f);
+                _glassPillW = pillW;
+                _glassPillH = pillH;
+                _liquid.Step(dt, vx, vy, moving, released, stretch);
+                GlassSkin.ApplySurface(_window, _liquid, pillW, pillH, vx, vy, moving);
+            }
             bool resizing = !_animator.IsSettled;
-            PresentGlass(dt, left, top, pillW, pillH, originX, originY, moving, resizing);
+            PresentGlass(dt, left, top, pillW, pillH, originX, originY, moving, resizing, isAcrylic: !isLiquidGlass);
         }
         else
         {
@@ -237,41 +239,14 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
             _refraction.AllowLiveInterior = false;
             return;
         }
-        bool glass = !_window.IsShuttingDown && AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass;
-        bool enabled = GlassCaptureAffinity.TrySet(hwnd, glass);
+        bool translucent = !_window.IsShuttingDown && AppearancePolicy.IsTranslucent(AppearancePolicy.ParseSkin(_settings.IslandSkin));
+        bool enabled = GlassCaptureAffinity.TrySet(hwnd, translucent);
         _refraction.AllowLiveInterior = enabled;
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _acrylic.Dispose();
-        return _refraction.DisposeAsync();
-    }
+    public ValueTask DisposeAsync() => _refraction.DisposeAsync();
 
-    void UpdateAcrylicBackdrop(double left, double top, double pillW, double pillH, double originX, double originY)
-    {
-        var hwnd = new WindowInteropHelper(_window).Handle;
-        if (hwnd == IntPtr.Zero || _window.IsShuttingDown || _window.Opacity < 0.05 || !NativeMethods.GetWindowRect(hwnd, out var rect))
-        {
-            _acrylic.Hide();
-            return;
-        }
-
-        double dpi = Math.Max(0.5, _window.CurrentDpi());
-        double radius = _glassGeometry.SafeRadius > 0 ? _glassGeometry.SafeRadius : Math.Min(pillW, pillH) * 0.5;
-        double scaleX = _pillScale.ScaleX;
-        double scaleY = _pillScale.ScaleY;
-        int pillLeft = rect.Left + (int)Math.Round(left * dpi);
-        int pillTop = rect.Top + (int)Math.Round(top * dpi);
-        int visualW = Math.Max(1, (int)Math.Round(pillW * scaleX * dpi));
-        int visualH = Math.Max(1, (int)Math.Round(pillH * scaleY * dpi));
-        int visualLeft = pillLeft + (int)Math.Round(originX * pillW * (1 - scaleX) * dpi);
-        int visualTop = pillTop + (int)Math.Round(originY * pillH * (1 - scaleY) * dpi);
-        double scaledRadius = radius * Math.Min(scaleX, scaleY) * dpi;
-        _acrylic.Update(hwnd, visualLeft, visualTop, visualW, visualH, scaledRadius, show: !_director.ShowAsDot && pillW >= 16 && pillH >= 16);
-    }
-
-    void PresentGlass(double dt, double left, double top, double pillW, double pillH, double originX, double originY, bool moving, bool resizing)
+    void PresentGlass(double dt, double left, double top, double pillW, double pillH, double originX, double originY, bool moving, bool resizing, bool isAcrylic)
     {
         if (!GlassWork.ShouldRefreshVisuals(moving, resizing))
             return;
@@ -296,17 +271,20 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         int visualLeft = pillLeft + (int)Math.Round(originX * pillW * (1 - scaleX) * dpi);
         int visualTop = pillTop + (int)Math.Round(originY * pillH * (1 - scaleY) * dpi);
 
-        _optics.Step(dt, visualLeft, visualTop, visualW, visualH, dpi);
-        var optics = _optics.Frame(visualW / (double)pillWidth, visualH / (double)pillHeight);
+        if (!isAcrylic)
+            _optics.Step(dt, visualLeft, visualTop, visualW, visualH, dpi);
+        var optics = isAcrylic ? default : _optics.Frame(visualW / (double)pillWidth, visualH / (double)pillHeight);
         double age = _lastCaptureUtc == default ? double.MaxValue : (DateTime.UtcNow - _lastCaptureUtc).TotalSeconds;
+        bool frostedCapture = isAcrylic || _director.LiveTranslateOpen;
 
-        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, _director.LiveTranslateOpen, _refraction.EffectiveLowPower) &&
+        if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, frostedCapture, isAcrylic || _refraction.EffectiveLowPower) &&
             _refraction.TryBeginCapture(pillLeft, pillTop, pillWidth, pillHeight, visualLeft, visualTop, visualW, visualH, radius * dpi, dpi))
             _lastCaptureUtc = DateTime.UtcNow;
 
-        if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics, _director.LiveTranslateOpen ? 3.5 : 1))
+        double frostSpread = isAcrylic ? 5.5 : (_director.LiveTranslateOpen ? 3.5 : 1.0);
+        if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, isAcrylic ? null : _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics, frostSpread))
             GlassSkin.UpdateRefraction(_window, _refraction.Image, _refraction.Shade, _refraction.GpuImage);
-        GlassSkin.UpdateAdaptiveScrim(_window, _refraction.BackdropLuma, _director.LiveTranslateOpen);
+        GlassSkin.UpdateAdaptiveScrim(_window, _refraction.BackdropLuma, frostedCapture);
     }
 
     static bool DockedTop(DockAnchor anchor) =>

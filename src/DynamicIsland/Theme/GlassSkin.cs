@@ -39,16 +39,22 @@ static class GlassSkin
         }
         else if (skin == IslandSkin.Acrylic)
         {
-            // 原生毛玻璃（方案 1）：底层由 AcrylicBackdropHost 负责 DWM 实时模糊，顶层只保留极轻高光面与矢量描边。
-            window.GlassHost.Visibility = Visibility.Collapsed;
-            window.GlassScrim.Opacity = 0;
-            UpdateRefraction(window, null, null);
+            // 磨砂毛玻璃（单窗口 GPU 零回读 320px 奶油磨砂）：零闪烁、精确圆角裁剪、极低核显开销。
             window.Pill.Fill = AcrylicSheen;
             window.Pill.Effect = null;
             window.Pill.CacheMode = null;
             window.PillStroke.Stroke = Rim;
-            window.PillStroke.StrokeThickness = 1.4;
+            window.PillStroke.StrokeThickness = 1.35;
+            window.GlassHost.Visibility = Visibility.Visible;
+            window.GlassScrim.Fill = AdaptiveScrimBrush;
+            window.GlassScrim.Opacity = 0.24;
+            window.GlassThickness.Fill = Brushes.Transparent;
+            window.GlassSpecular.Fill = Brushes.Transparent;
+            window.GlassLip.Fill = Brushes.Transparent;
             window.ContentHost.Effect = null;
+            RenderOptions.SetBitmapScalingMode(window.GlassShade, BitmapScalingMode.Fant);
+            RenderOptions.SetBitmapScalingMode(window.GlassRefraction, BitmapScalingMode.Fant);
+            RenderOptions.SetBitmapScalingMode(window.GlassGpu, BitmapScalingMode.Fant);
         }
         else
         {
