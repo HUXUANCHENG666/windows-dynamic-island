@@ -9,7 +9,10 @@
     <ProjectReference Include="../../src/DynamicIsland.Core/DynamicIsland.Core.csproj" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <Compile Include="../../src/DynamicIsland/Theme/GlassD3D11Host.cs" Link="GlassD3D11Host.cs" />
     <Compile Include="../../src/DynamicIsland/Theme/GlassGpuRenderer.cs" Link="GlassGpuRenderer.cs" />
     <Compile Include="../../src/DynamicIsland/Theme/GlassPixels.cs" Link="GlassPixels.cs" />
+    <Compile Include="../../src/DynamicIsland/Theme/GlassReadbackRing.cs" Link="GlassReadbackRing.cs" />
+    <Compile Include="../../src/DynamicIsland/Theme/GlassShaderSource.cs" Link="GlassShaderSource.cs" />
   </ItemGroup>
 </Project>

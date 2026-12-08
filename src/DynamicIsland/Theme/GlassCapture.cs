@@ -23,7 +23,7 @@ sealed class CapturedPad(int[] pixels, int w, int h, int left, int top, double r
 }
 
 /// <summary>捕获任务专用、可复用的 GDI DC/DIB；只保留内存，不写屏幕数据到磁盘。</summary>
-sealed class GlassCapture : IDisposable
+sealed class GlassCapture : IGlassCaptureSource
 {
     IntPtr _dc, _dib, _old, _bits, _screen;
     int _width, _height;

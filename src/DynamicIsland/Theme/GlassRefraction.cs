@@ -16,9 +16,13 @@ sealed class GlassRefractionBuffer : IDisposable, IAsyncDisposable
     readonly object _gate = new();
     /// <summary>磨砂强度：翻译卡片打开时放大采样半径，让背后的画面柔化。</summary>
     double _frostSpread = 1;
-    readonly GlassCapture _capture = new();
+    readonly IGlassCaptureSource _capture;
     readonly GlassCaptureWorker _captureWorker;
-    public GlassRefractionBuffer() { _captureWorker = new GlassCaptureWorker(_capture.Dispose); }
+    public GlassRefractionBuffer(IGlassCaptureSource? capture = null)
+    {
+        _capture = capture ?? new GlassCapture();
+        _captureWorker = new GlassCaptureWorker(_capture.Dispose);
+    }
     readonly GlassDiagnostics _stats = new();
     readonly LiquidSurface _field = new();
     GlassGpuRenderer? _gpu;
