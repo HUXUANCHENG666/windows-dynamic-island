@@ -24,6 +24,7 @@ sealed class IslandAnimator
     public double Scale { get; set; } = AppearancePolicy.DefaultScale;
     public double LiveTranslateWidth { get; set; } = AppearancePolicy.DefaultLiveTranslateWidth;
     public double LiveTranslateHeight { get; set; } = AppearancePolicy.DefaultLiveTranslateHeight;
+    public IdleCapsuleStyle IdleStyle { get; set; } = IdleCapsuleStyle.Clock;
 
     public IslandAnimator()
     {
@@ -63,7 +64,7 @@ sealed class IslandAnimator
     {
         var frame = dot
             ? IslandMetrics.ScaledDot(Scale)
-            : IslandMetrics.FrameFor(mode, expanded, orientation, Scale, LiveTranslateWidth, LiveTranslateHeight);
+            : IslandMetrics.FrameFor(mode, expanded, orientation, Scale, LiveTranslateWidth, LiveTranslateHeight, IdleStyle);
         _width.Target = frame.Width;
         _height.Target = frame.Height;
         _radius.Target = frame.Radius;
@@ -116,6 +117,9 @@ sealed class IslandAnimator
             ? new RectangleGeometry(new Rect(halfStroke, halfStroke, stroke.Width, stroke.Height), stroke.SafeRadius, stroke.SafeRadius)
             : geometry;
         window.PillStroke.Clip = geometry;
+        window.AmbientGlow.Data = geometry;
+        window.EdgeGlowStroke.Data = window.PillStroke.Data;
+        window.EdgeGlowStroke.Clip = geometry;
         window.ContentHost.Clip = geometry;
         window.DecorateGlass(geometry, snapW, snapH, safeRadius);
         window.HitGeometry = geometry;
@@ -155,6 +159,9 @@ sealed class IslandAnimator
         PlaceFixed(window.CameraNotice, Presence(IslandMode.Camera) * expandFade, openShift, allowBlur,
             camera.Width, camera.Height, snapW, snapH, fitMax);
         PlaceFill(window.LiveTranslateNotice, Presence(IslandMode.LiveTranslate) * expandFade, openShift, allowBlur, snapW, snapH);
+        PlaceFill(window.ShelfCard, Presence(IslandMode.Shelf) * expandFade, openShift, allowBlur, snapW, snapH);
+        PlaceFill(window.ClipboardCard, Presence(IslandMode.ClipboardHistory) * expandFade, openShift, allowBlur, snapW, snapH);
+        PlaceStretch(window.CompactIdle, Presence(IslandMode.Idle) * collapseFade * (IdleStyle == IdleCapsuleStyle.Minimal ? 0 : 1), shutShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactMedia, Presence(IslandMode.Media) * collapseFade, shutShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactTimer, Presence(IslandMode.Timer) * collapseFade, shutShift, allowBlur, snapW, snapH);
         PlaceFill(window.VolumeNotice, Presence(IslandMode.Volume) * expandFade, openShift, allowBlur, snapW, snapH);

@@ -30,6 +30,7 @@ public partial class CompactMediaView : UserControl
     }
 
     public void SetWave(double phase, double level, bool playing) => Wave.Set(phase, level, playing);
+    public void SetAccent(Brush brush) => Wave.SetAccent(brush);
 
     public void SetVertical(bool vertical)
     {

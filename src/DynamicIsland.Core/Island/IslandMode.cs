@@ -10,7 +10,9 @@ public enum IslandMode
     Toast,
     Translate,
     Camera,
-    LiveTranslate
+    LiveTranslate,
+    Shelf,
+    ClipboardHistory
 }
 
 public enum AmbientKind

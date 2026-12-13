@@ -14,6 +14,14 @@ public enum PerformanceProfile
     PowerSave
 }
 
+public enum IdleCapsuleStyle
+{
+    Minimal,
+    Clock,
+    Stats,
+    ClockAndStats
+}
+
 /// <summary>
 /// 岛的大小、皮肤、翻译窗口尺寸与性能档位会记住。大小按 5% 一档，限制在 85% 到 140%。
 /// 默认皮肤仍是原来的近黑实心，液态玻璃要用户自己选。
@@ -41,6 +49,12 @@ public static class AppearancePolicy
     public const string DefaultPerformanceSetting = "auto";
     public const string QualityPerformanceSetting = "quality";
     public const string PowerSavePerformanceSetting = "powersave";
+
+    public const string MinimalIdleCapsuleSetting = "minimal";
+    public const string ClockIdleCapsuleSetting = "clock";
+    public const string StatsIdleCapsuleSetting = "stats";
+    public const string BothIdleCapsuleSetting = "both";
+    public const string DefaultIdleCapsuleSetting = ClockIdleCapsuleSetting;
 
     public static double ClampScale(double scale)
     {
@@ -109,6 +123,25 @@ public static class AppearancePolicy
         _ => DefaultPerformanceSetting
     };
 
+    public static IdleCapsuleStyle ParseIdleCapsule(string? value)
+    {
+        if (string.Equals(value, MinimalIdleCapsuleSetting, StringComparison.OrdinalIgnoreCase))
+            return IdleCapsuleStyle.Minimal;
+        if (string.Equals(value, StatsIdleCapsuleSetting, StringComparison.OrdinalIgnoreCase))
+            return IdleCapsuleStyle.Stats;
+        if (string.Equals(value, BothIdleCapsuleSetting, StringComparison.OrdinalIgnoreCase))
+            return IdleCapsuleStyle.ClockAndStats;
+        return IdleCapsuleStyle.Clock;
+    }
+
+    public static string ToSetting(IdleCapsuleStyle style) => style switch
+    {
+        IdleCapsuleStyle.Minimal => MinimalIdleCapsuleSetting,
+        IdleCapsuleStyle.Stats => StatsIdleCapsuleSetting,
+        IdleCapsuleStyle.ClockAndStats => BothIdleCapsuleSetting,
+        _ => ClockIdleCapsuleSetting
+    };
+
     public static void Sanitize(Settings.AppSettings settings)
     {
         if (settings is null)
@@ -118,5 +151,6 @@ public static class AppearancePolicy
         settings.LiveTranslateWidth = ClampLiveTranslateWidth(settings.LiveTranslateWidth);
         settings.LiveTranslateHeight = ClampLiveTranslateHeight(settings.LiveTranslateHeight);
         settings.PerformanceMode = ToSetting(ParsePerformance(settings.PerformanceMode));
+        settings.IdleCapsuleStyle = ToSetting(ParseIdleCapsule(settings.IdleCapsuleStyle));
     }
 }

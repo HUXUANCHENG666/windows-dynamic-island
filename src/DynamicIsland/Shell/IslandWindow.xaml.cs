@@ -78,6 +78,8 @@ public partial class IslandWindow : Window, IIslandShellActions
         _animator.Scale = AppearancePolicy.DefaultScale;
         _animator.LiveTranslateWidth = settings.LiveTranslateWidth;
         _animator.LiveTranslateHeight = settings.LiveTranslateHeight;
+        _animator.IdleStyle = AppearancePolicy.ParseIdleCapsule(settings.IdleCapsuleStyle);
+        CompactIdle.SetStyle(_animator.IdleStyle);
         var startupHost = IslandMetrics.HostDip(IslandOrientation.Horizontal, AppearancePolicy.DefaultScale, settings.LiveTranslateWidth, settings.LiveTranslateHeight);
         Width = startupHost.Width;
         Height = startupHost.Height;
@@ -94,6 +96,25 @@ public partial class IslandWindow : Window, IIslandShellActions
         {
             if (_drag.ConsumePreviewMouseUp())
                 e.Handled = true;
+        };
+        PreviewDragEnter += OnFilesDragEnterOrOver;
+        PreviewDragOver += OnFilesDragEnterOrOver;
+        PreviewDragLeave += (_, e) =>
+        {
+            if (_director.FileDragHover)
+                _features.OnFileDragHover(false);
+        };
+        PreviewDrop += (_, e) =>
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                e.Handled = true;
+                _features.OnFilesDropped(files);
+            }
+            else if (_director.FileDragHover)
+            {
+                _features.OnFileDragHover(false);
+            }
         };
         _translation.WireViews();
         _features.WireServicesAndViews();
@@ -231,6 +252,31 @@ public partial class IslandWindow : Window, IIslandShellActions
         Nudge();
     }
 
+    public void SetIdleCapsuleStyle(IdleCapsuleStyle style)
+    {
+        Settings.IdleCapsuleStyle = AppearancePolicy.ToSetting(style);
+        SettingsStore.Save(Settings);
+        _animator.IdleStyle = style;
+        CompactIdle.SetStyle(style);
+        _animator.SetTarget(_director.Mode, _director.Expanded, _director.ShowAsDot, _drag.Orientation);
+        Nudge();
+    }
+
+    public void SetVisualGlows(bool ambientGlow, bool edgeGlow)
+    {
+        Settings.ShowAmbientGlow = ambientGlow;
+        Settings.ShowEdgeGlow = edgeGlow;
+        SettingsStore.Save(Settings);
+        SyncLoops();
+        Nudge();
+    }
+
+    public void OpenShelf() => _features.OpenShelf();
+    public void OpenClipboardHistory() => _features.OpenClipboardHistory();
+    internal void RecordClipboardHistory(string text) => _features.RecordClipboardText(text);
+    internal void SuppressTranslationClipboardEcho() => _translation.SuppressClipboardEcho();
+    internal void TranslateTextDirectly(string text) => _translation.TranslateTextDirectly(text);
+
     public void OpenSettings()
     {
         if (_settingsWindow is { IsVisible: true })
@@ -294,6 +340,7 @@ public partial class IslandWindow : Window, IIslandShellActions
 
     internal void ApplyOrientation(bool vertical)
     {
+        CompactIdle.SetVertical(vertical);
         CompactMedia.SetVertical(vertical);
         CompactTimer.SetVertical(vertical);
         ExpandedIdle.SetVertical(vertical);
@@ -305,6 +352,8 @@ public partial class IslandWindow : Window, IIslandShellActions
         TranslateNotice.SetVertical(vertical);
         CameraNotice.SetVertical(vertical);
         LiveTranslateNotice.SetVertical(vertical);
+        ShelfCard.SetVertical(vertical);
+        ClipboardCard.SetVertical(vertical);
     }
 
     internal void Nudge()
@@ -328,7 +377,7 @@ public partial class IslandWindow : Window, IIslandShellActions
         bool clock = _director.Mode == IslandMode.Idle && _director.Expanded;
         bool transitioning = !_animator.IsSettled;
         bool expanded = _director.Expanded && !_director.ShowAsDot;
-        bool motion = _drag.IsMoving || !_glass.IsBounceSettled || _glass.IsGlassRippleActive;
+        bool motion = _drag.IsMoving || !_glass.IsBounceSettled || _glass.IsGlassRippleActive || _glass.IsGlowAnimating;
         bool glass = _glass.IsGlassActive;
         // 核显/节能模式下静置态不再锁死 60-174Hz 渲染循环，交给 80ms 节流周期刷新。
         bool glassHighRate = glass && !_glass.EffectiveLowPower;
@@ -485,6 +534,7 @@ public partial class IslandWindow : Window, IIslandShellActions
         _animator.Step(dt);
         _animator.Apply(this, CurrentDpi(), _drag.Anchor, allowBlur);
         _glass.StepLiquidMotion(dt, moving);
+        _glass.StepExpressiveVisuals(dt, _features.IsMediaOpen, _features.MediaAccent, _features.CurrentEdgeGlow(now), moving);
         _features.Tick(now, dt, _drag.IsDragging || _drag.IsDragArmed);
         SyncLoops();
     }
@@ -525,15 +575,37 @@ public partial class IslandWindow : Window, IIslandShellActions
                 break;
             case NativeMethods.WM_LBUTTONDOWN:
                 var press = _translation.HitTranslation();
+                bool blockDrag = HitInteractiveCardControl();
                 if (press == TranslationHit.ResultText || _translation.HitCaptionScroll())
                     _director.SetTranslationSelection(true);
-                if (TranslationGesture.ShouldArmDrag(press, _director.SelectionHold))
+                if (!blockDrag && TranslationGesture.ShouldArmDrag(press, _director.SelectionHold))
                     _drag.ArmDrag();
                 break;
             case NativeMethods.WM_MOUSEWHEEL:
+                int wheelDelta = NativeMethods.SignedHigh(wParam);
                 if (_translation.HitCaptionScroll())
                 {
-                    LiveTranslateNotice.TryWheel(NativeMethods.SignedHigh(wParam));
+                    LiveTranslateNotice.TryWheel(wheelDelta);
+                    handled = true;
+                }
+                else if (_director.Mode == IslandMode.Shelf && NativeMethods.GetCursorPos(out var sp) && ShelfCard.IsInteractiveHit(new Point(sp.X, sp.Y)))
+                {
+                    ShelfCard.TryWheel(wheelDelta);
+                    handled = true;
+                }
+                else if (_director.Mode == IslandMode.ClipboardHistory && NativeMethods.GetCursorPos(out var cp) && ClipboardCard.IsScrollHit(new Point(cp.X, cp.Y)))
+                {
+                    ClipboardCard.TryWheel(wheelDelta);
+                    handled = true;
+                }
+                else if (_director.Mode == IslandMode.Media && _director.Expanded && _services.Media.Current.SessionCount > 1)
+                {
+                    // 展开媒体多会话时交由 ExpandedMediaView 切换会话。
+                }
+                else if (CursorOnPill())
+                {
+                    // 悬停在岛上直接滚动滚轮调节系统音量。
+                    _services.Volume.StepVolume(wheelDelta > 0 ? 1 : -1);
                     handled = true;
                 }
                 break;
@@ -609,5 +681,34 @@ public partial class IslandWindow : Window, IIslandShellActions
                 break;
         }
         return IntPtr.Zero;
+    }
+
+    void OnFilesDragEnterOrOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            if (!_director.FileDragHover)
+                _features.OnFileDragHover(true);
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+    }
+
+    bool HitInteractiveCardControl()
+    {
+        if (!NativeMethods.GetCursorPos(out var point))
+            return false;
+        var screenPt = new Point(point.X, point.Y);
+        if (_director.Mode == IslandMode.Media && _director.Expanded && ExpandedMedia.IsTrackHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.Shelf && ShelfCard.IsInteractiveHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.ClipboardHistory && ClipboardCard.IsScrollHit(screenPt))
+            return true;
+        return false;
     }
 }

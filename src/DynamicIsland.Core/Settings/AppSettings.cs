@@ -62,6 +62,15 @@ public sealed class AppSettings
     /// <summary>性能档位：auto（自动识别核显/独显）、quality（高画质）、powersave（核显节能）。会记住。</summary>
     public string PerformanceMode { get; set; } = AppearancePolicy.DefaultPerformanceSetting;
 
+    /// <summary>空闲紧凑胶囊表现形式：minimal（纯胶囊）、clock（精简时钟）、stats（系统监控）、both（时钟+监控）。</summary>
+    public string IdleCapsuleStyle { get; set; } = AppearancePolicy.DefaultIdleCapsuleSetting;
+
+    /// <summary>专辑封面动态氛围光晕开关。</summary>
+    public bool ShowAmbientGlow { get; set; } = true;
+
+    /// <summary>充电/翻译/专注/拖放时的动态边缘呼吸流光开关。</summary>
+    public bool ShowEdgeGlow { get; set; } = true;
+
     /// <summary>用户希望在岛上显示通知中心。默认关，允许之后才会去读。</summary>
     public bool NotificationCenter { get; set; }
 

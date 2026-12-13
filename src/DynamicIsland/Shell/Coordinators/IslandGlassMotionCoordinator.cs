@@ -5,6 +5,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using DynamicIsland.Core.Geometry;
 using DynamicIsland.Core.Island;
+using DynamicIsland.Core.Media;
 using DynamicIsland.Core.Motion;
 using DynamicIsland.Core.Settings;
 using DynamicIsland.Native;
@@ -28,8 +29,25 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
     readonly LiquidOptics _optics = new();
     readonly GlassRefractionBuffer _refraction = new();
     readonly ScaleTransform _pillScale = new(1, 1);
+    readonly TranslateTransform _pillMagnet = new(0, 0);
+    readonly TransformGroup _pillTransform = new();
     readonly DropShadowEffect _pillShadow;
     readonly BitmapCache _pillCache;
+
+    readonly RadialGradientBrush _ambientBrush;
+    readonly GradientStop _ambientCenterStop;
+    readonly GradientStop _ambientEdgeStop;
+    readonly LinearGradientBrush _edgeGlowBrush;
+    readonly GradientStop _edgeStop0;
+    readonly GradientStop _edgeStop1;
+    readonly GradientStop _edgeStop2;
+    readonly SolidColorBrush _accentBrush = new(Color.FromRgb(0x74, 0xC6, 0xFF));
+
+    RgbColor _currentAccent = AccentColorMath.DefaultAccent;
+    double _glowPhase;
+    double _ambientOpacity;
+    bool _edgeGlowActive;
+    bool _magnetActive;
 
     GlassGeometry _glassGeometry;
     DateTime _lastCaptureUtc;
@@ -47,6 +65,7 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Glass
         && _window.GlassHost.Visibility == Visibility.Visible
         && !(_liquid.IsSettled && _optics.IsSettled);
+    public bool IsGlowAnimating => _edgeGlowActive || _magnetActive;
     public bool EffectiveLowPower =>
         AppearancePolicy.ParseSkin(_settings.IslandSkin) == IslandSkin.Acrylic
         || _refraction.EffectiveLowPower;
@@ -68,6 +87,33 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         _director = director;
         _animator = animator;
         _drag = drag;
+
+        _pillTransform.Children.Add(_pillScale);
+        _pillTransform.Children.Add(_pillMagnet);
+
+        _ambientCenterStop = new GradientStop(Color.FromArgb(0x52, 0x74, 0xC6, 0xFF), 0);
+        _ambientEdgeStop = new GradientStop(Color.FromArgb(0x00, 0x74, 0xC6, 0xFF), 1);
+        _ambientBrush = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.22, 0.25),
+            Center = new Point(0.28, 0.35),
+            RadiusX = 0.78,
+            RadiusY = 0.92
+        };
+        _ambientBrush.GradientStops.Add(_ambientCenterStop);
+        _ambientBrush.GradientStops.Add(_ambientEdgeStop);
+
+        _edgeStop0 = new GradientStop(Color.FromArgb(0x28, 0x63, 0xD2, 0xFF), 0);
+        _edgeStop1 = new GradientStop(Color.FromArgb(0xEE, 0x63, 0xD2, 0xFF), 0.5);
+        _edgeStop2 = new GradientStop(Color.FromArgb(0x28, 0x63, 0xD2, 0xFF), 1);
+        _edgeGlowBrush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1)
+        };
+        _edgeGlowBrush.GradientStops.Add(_edgeStop0);
+        _edgeGlowBrush.GradientStops.Add(_edgeStop1);
+        _edgeGlowBrush.GradientStops.Add(_edgeStop2);
 
         _pillShadow = new DropShadowEffect
         {
@@ -94,11 +140,13 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
 
     public void InitializeVisuals()
     {
-        _window.PillHost.RenderTransform = _pillScale;
+        _window.PillHost.RenderTransform = _pillTransform;
         _window.Pill.Fill = Theme.IslandFill;
         _window.Pill.Effect = _pillShadow;
         _window.PillStroke.Stroke = Theme.Hairline;
         _window.PillStroke.StrokeThickness = 1.6;
+        _window.AmbientGlow.Fill = _ambientBrush;
+        _window.EdgeGlowStroke.Stroke = _edgeGlowBrush;
         _window.ContentHost.Background = Brushes.Transparent;
         _refraction.PerformanceProfile = AppearancePolicy.ParsePerformance(_settings.PerformanceMode);
         ApplySkin(AppearancePolicy.ParseSkin(_settings.IslandSkin));
@@ -147,7 +195,96 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         double oy = _window.PillHost.RenderTransformOrigin.Y * height;
         double sx = Math.Max(0.05, _pillScale.ScaleX);
         double sy = Math.Max(0.05, _pillScale.ScaleY);
-        return (ox + (visualX - ox) / sx, oy + (visualY - oy) / sy);
+        double vx = visualX - _pillMagnet.X;
+        double vy = visualY - _pillMagnet.Y;
+        return (ox + (vx - ox) / sx, oy + (vy - oy) / sy);
+    }
+
+    /// <summary>
+    /// 紧凑态微距磁吸 + 专辑封面氛围光晕 + 动态边缘呼吸流光。
+    /// 全部使用预分配笔刷属性更新，零 GC 分配、核显开销极低。
+    /// </summary>
+    public void StepExpressiveVisuals(double dt, bool mediaActive, RgbColor targetAccent, EdgeGlowKind glowKind, bool moving)
+    {
+        dt = Math.Clamp(dt, 0.001, 0.1);
+        _glowPhase += dt;
+
+        // 1. 紧凑态微距磁吸：鼠标靠近胶囊时轻微朝光标偏移（±3 DIP），展开或移开平滑回中。
+        double targetMx = 0, targetMy = 0;
+        if (!moving && !_director.Expanded && !_director.ShowAsDot && _director.PointerInside
+            && NativeMethods.GetCursorPos(out var cursor))
+        {
+            try
+            {
+                var local = _window.PointFromScreen(new Point(cursor.X, cursor.Y));
+                double left = System.Windows.Controls.Canvas.GetLeft(_window.PillHost);
+                double top = System.Windows.Controls.Canvas.GetTop(_window.PillHost);
+                if (double.IsNaN(left)) left = 0;
+                if (double.IsNaN(top)) top = 0;
+                double cx = left + _window.PillHost.ActualWidth * 0.5;
+                double cy = top + _window.PillHost.ActualHeight * 0.5;
+                double halfW = Math.Max(20, _window.PillHost.ActualWidth * 0.5);
+                double halfH = Math.Max(16, _window.PillHost.ActualHeight * 0.5);
+                targetMx = Math.Clamp((local.X - cx) / halfW, -1, 1) * 3.0;
+                targetMy = Math.Clamp((local.Y - cy) / halfH, -1, 1) * 2.0;
+            }
+            catch { }
+        }
+        double magnetLerp = 1 - Math.Exp(-14 * dt);
+        _pillMagnet.X += (targetMx - _pillMagnet.X) * magnetLerp;
+        _pillMagnet.Y += (targetMy - _pillMagnet.Y) * magnetLerp;
+        if (Math.Abs(_pillMagnet.X) < 0.03 && Math.Abs(targetMx) < 0.01) _pillMagnet.X = 0;
+        if (Math.Abs(_pillMagnet.Y) < 0.03 && Math.Abs(targetMy) < 0.01) _pillMagnet.Y = 0;
+        _magnetActive = Math.Abs(_pillMagnet.X) > 0.03 || Math.Abs(_pillMagnet.Y) > 0.03;
+
+        // 2. 专辑封面动态取色平滑过渡 + 氛围光晕
+        var goalColor = mediaActive ? targetAccent : AccentColorMath.DefaultAccent;
+        double colorStep = 1 - Math.Exp(-6.5 * dt);
+        _currentAccent = AccentColorMath.Lerp(_currentAccent, goalColor, colorStep);
+        var wpfAccent = Color.FromRgb(_currentAccent.R, _currentAccent.G, _currentAccent.B);
+        if (_accentBrush.Color != wpfAccent)
+            _accentBrush.Color = wpfAccent;
+        _window.CompactMedia.SetAccent(_accentBrush);
+        _window.ExpandedMedia.SetAccent(_accentBrush);
+
+        double targetAmbient = _settings.ShowAmbientGlow && mediaActive && !_director.ShowAsDot
+            && _director.Mode == IslandMode.Media
+            ? (_director.Expanded ? 0.52 : 0.34)
+            : 0;
+        _ambientOpacity += (targetAmbient - _ambientOpacity) * (1 - Math.Exp(-7 * dt));
+        if (_ambientOpacity < 0.005)
+        {
+            _ambientOpacity = 0;
+            _window.AmbientGlow.Opacity = 0;
+        }
+        else
+        {
+            _ambientCenterStop.Color = Color.FromArgb(0x66, _currentAccent.R, _currentAccent.G, _currentAccent.B);
+            _ambientEdgeStop.Color = Color.FromArgb(0x00, _currentAccent.R, _currentAccent.G, _currentAccent.B);
+            _window.AmbientGlow.Opacity = _ambientOpacity;
+        }
+
+        // 3. 动态边缘流光与状态呼吸
+        bool showEdge = _settings.ShowEdgeGlow && !_director.ShowAsDot && glowKind != EdgeGlowKind.None;
+        if (!showEdge)
+        {
+            _edgeGlowActive = false;
+            if (_window.EdgeGlowStroke.Opacity > 0)
+                _window.EdgeGlowStroke.Opacity = 0;
+            return;
+        }
+
+        var sample = GlowPolicy.Sample(glowKind, _glowPhase, _currentAccent);
+        double rad = sample.SweepAngle * Math.PI / 180.0;
+        double dx = Math.Cos(rad) * 0.5;
+        double dy = Math.Sin(rad) * 0.5;
+        _edgeGlowBrush.StartPoint = new Point(0.5 - dx, 0.5 - dy);
+        _edgeGlowBrush.EndPoint = new Point(0.5 + dx, 0.5 + dy);
+        _edgeStop0.Color = Color.FromArgb(0x18, sample.Color.R, sample.Color.G, sample.Color.B);
+        _edgeStop1.Color = Color.FromArgb(0xEE, sample.Color.R, sample.Color.G, sample.Color.B);
+        _edgeStop2.Color = Color.FromArgb(0x18, sample.Color.R, sample.Color.G, sample.Color.B);
+        _window.EdgeGlowStroke.Opacity = sample.Opacity;
+        _edgeGlowActive = true;
     }
 
     public void ApplyMotionEffects(bool moving)

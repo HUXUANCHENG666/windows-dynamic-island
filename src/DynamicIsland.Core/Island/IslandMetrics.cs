@@ -17,9 +17,12 @@ public static class IslandMetrics
 
     public const double IdleCompactW = 130;
     public const double IdleCompactH = 37;
+    public const double IdleCompactClockW = 160;
+    public const double IdleCompactStatsW = 220;
+    public const double IdleCompactBothW = 258;
 
-    public const double IdleExpandedW = 392;
-    public const double IdleExpandedH = 140;
+    public const double IdleExpandedW = 456;
+    public const double IdleExpandedH = 186;
 
     public const double MediaCompactW = 188;
     public const double MediaCompactH = 44;
@@ -50,6 +53,12 @@ public static class IslandMetrics
 
     public const double LiveTranslateW = 600;
     public const double LiveTranslateH = 300;
+
+    public const double ShelfW = 448;
+    public const double ShelfH = 246;
+
+    public const double ClipboardHistoryW = 440;
+    public const double ClipboardHistoryH = 258;
 
     public const double VerticalWindowWidth = 420;
     public const double VerticalWindowHeight = 600;
@@ -86,6 +95,12 @@ public static class IslandMetrics
 
     public const double VLiveTranslateW = 228;
     public const double VLiveTranslateH = 460;
+
+    public const double VShelfW = 248;
+    public const double VShelfH = 390;
+
+    public const double VClipboardHistoryW = 248;
+    public const double VClipboardHistoryH = 408;
 
     public static readonly IslandFrame StealthDot = new(12, 12, 6, 2);
 
@@ -125,11 +140,12 @@ public static class IslandMetrics
         IslandOrientation orientation,
         double scale,
         double liveTranslateWidth,
-        double liveTranslateHeight)
+        double liveTranslateHeight,
+        IdleCapsuleStyle idleStyle = IdleCapsuleStyle.Minimal)
     {
         var frame = orientation == IslandOrientation.Vertical
             ? Vertical(mode, expanded, liveTranslateHeight)
-            : Horizontal(mode, expanded, liveTranslateWidth, liveTranslateHeight);
+            : Horizontal(mode, expanded, liveTranslateWidth, liveTranslateHeight, idleStyle);
         return Scale(frame, scale);
     }
 
@@ -143,11 +159,11 @@ public static class IslandMetrics
         return new IslandFrame(frame.Width * scale, frame.Height * scale, frame.Radius * scale, frame.CornerN);
     }
 
-    static IslandFrame Horizontal(IslandMode mode, bool expanded, double liveTranslateWidth, double liveTranslateHeight) => mode switch
+    static IslandFrame Horizontal(IslandMode mode, bool expanded, double liveTranslateWidth, double liveTranslateHeight, IdleCapsuleStyle idleStyle) => mode switch
     {
         IslandMode.Idle => expanded
             ? Card(IdleExpandedW, IdleExpandedH, 46, 4.25)
-            : Pill(IdleCompactW, IdleCompactH),
+            : Pill(IdleCompactWidthFor(idleStyle), IdleCompactH),
         IslandMode.Media => expanded
             ? Card(MediaExpandedW, MediaExpandedH, 52, 4.5)
             : Pill(MediaCompactW, MediaCompactH),
@@ -163,7 +179,17 @@ public static class IslandMetrics
             AppearancePolicy.ClampLiveTranslateWidth(liveTranslateWidth),
             AppearancePolicy.ClampLiveTranslateHeight(liveTranslateHeight),
             42, 4.1),
+        IslandMode.Shelf => Card(ShelfW, ShelfH, 42, 4.1),
+        IslandMode.ClipboardHistory => Card(ClipboardHistoryW, ClipboardHistoryH, 42, 4.1),
         _ => Pill(IdleCompactW, IdleCompactH)
+    };
+
+    static double IdleCompactWidthFor(IdleCapsuleStyle style) => style switch
+    {
+        IdleCapsuleStyle.Clock => IdleCompactClockW,
+        IdleCapsuleStyle.Stats => IdleCompactStatsW,
+        IdleCapsuleStyle.ClockAndStats => IdleCompactBothW,
+        _ => IdleCompactW
     };
 
     static IslandFrame Vertical(IslandMode mode, bool expanded, double liveTranslateHeight) => mode switch
@@ -186,6 +212,8 @@ public static class IslandMetrics
             VLiveTranslateW,
             Math.Clamp(AppearancePolicy.ClampLiveTranslateHeight(liveTranslateHeight) + 160, 340, 660),
             40, 4.1),
+        IslandMode.Shelf => Card(VShelfW, VShelfH, 40, 4.1),
+        IslandMode.ClipboardHistory => Card(VClipboardHistoryW, VClipboardHistoryH, 40, 4.1),
         _ => Pill(VIdleCompactW, VIdleCompactH)
     };
 

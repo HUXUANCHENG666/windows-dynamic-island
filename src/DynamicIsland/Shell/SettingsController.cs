@@ -20,6 +20,8 @@ internal interface ISettingsController
     IReadOnlyList<string> RunningProcesses();
     void Skin(IslandSkin skin);
     void Performance(PerformanceProfile profile);
+    void IdleCapsule(IdleCapsuleStyle style);
+    void VisualGlows(bool ambientGlow, bool edgeGlow);
     void Direction(TranslateDirection direction);
     void LiveLanguages(string source, string target);
     void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles);
@@ -42,6 +44,8 @@ internal sealed class IslandSettingsController(IslandWindow island) : ISettingsC
     public DockAnchor Anchor => island.CurrentAnchor;
     public void Skin(IslandSkin skin) => island.SetIslandSkin(skin);
     public void Performance(PerformanceProfile profile) => island.SetPerformanceProfile(profile);
+    public void IdleCapsule(IdleCapsuleStyle style) => island.SetIdleCapsuleStyle(style);
+    public void VisualGlows(bool ambientGlow, bool edgeGlow) => island.SetVisualGlows(ambientGlow, edgeGlow);
     public void Direction(TranslateDirection direction) => island.SetTranslateDirection(direction);
     public void LiveLanguages(string source, string target) => island.SetLiveLanguages(source, target);
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles) => island.SetTranslateProviders(active, profiles);
@@ -74,6 +78,8 @@ internal sealed class IslandSettingsController(IslandWindow island) : ISettingsC
             case "live": island.ToggleLiveTranslate(); break;
             case "stopwatch": island.OpenStopwatch(); break;
             case "focus": island.OpenCountdown(25); break;
+            case "shelf": island.OpenShelf(); break;
+            case "history": island.OpenClipboardHistory(); break;
             case "log": island.OpenLog(); break;
         }
     }

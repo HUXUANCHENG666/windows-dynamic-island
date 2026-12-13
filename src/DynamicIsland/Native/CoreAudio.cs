@@ -80,6 +80,23 @@ public sealed class AudioEndpoint : IDisposable
         return _meter.GetPeakValue(out float peak) == 0 ? peak : null;
     }
 
+    public bool TryStepVolume(float delta, out EndpointVolume updated)
+    {
+        updated = default;
+        if (_volume == null)
+            return false;
+        if (_volume.GetMasterVolumeLevelScalar(out float current) != 0)
+            return false;
+        float next = Math.Clamp(current + delta, 0f, 1f);
+        if (delta > 0 && _volume.GetMute(out int muted) == 0 && muted != 0)
+            _volume.SetMute(0, IntPtr.Zero);
+        if (_volume.SetMasterVolumeLevelScalar(next, IntPtr.Zero) != 0)
+            return false;
+        bool isMuted = _volume.GetMute(out int m) == 0 && m != 0;
+        updated = new EndpointVolume(next, isMuted);
+        return true;
+    }
+
     public void Dispose()
     {
         try

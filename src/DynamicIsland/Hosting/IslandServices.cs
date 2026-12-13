@@ -21,6 +21,7 @@ internal sealed class IslandServices : IAsyncDisposable
     public CameraSession Camera { get; }
     public LiveTranslateService LiveTranslate { get; }
     public FullscreenWatcher FullscreenWatcher { get; }
+    public SystemMonitorService SystemMonitor { get; }
     public bool ServicesStarted { get; private set; }
 
     public IslandServices(AppSettings settings, Dispatcher dispatcher)
@@ -39,6 +40,7 @@ internal sealed class IslandServices : IAsyncDisposable
         Camera = new CameraSession(dispatcher);
         LiveTranslate = new LiveTranslateService(dispatcher);
         FullscreenWatcher = new FullscreenWatcher();
+        SystemMonitor = new SystemMonitorService(dispatcher);
     }
 
     public async Task StartCoreAsync()
@@ -52,6 +54,9 @@ internal sealed class IslandServices : IAsyncDisposable
 
         try { Power.Start(); }
         catch (Exception ex) { Log.Error("power", ex); }
+
+        try { SystemMonitor.Start(); }
+        catch (Exception ex) { Log.Error("sysmon", ex); }
     }
 
     public async ValueTask DisposeAsync()
@@ -79,6 +84,9 @@ internal sealed class IslandServices : IAsyncDisposable
 
         try { FullscreenWatcher.Dispose(); }
         catch (Exception ex) { Log.Error("watcher-dispose", ex); }
+
+        try { SystemMonitor.Dispose(); }
+        catch (Exception ex) { Log.Error("sysmon-dispose", ex); }
 
         try { Translator.Dispose(); }
         catch (Exception ex) { Log.Error("translator-dispose", ex); }

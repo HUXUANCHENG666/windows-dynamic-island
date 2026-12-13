@@ -16,9 +16,11 @@ public partial class ExpandedMediaView : UserControl
     public event EventHandler? PreviousClicked;
     public event EventHandler? PreviousSessionClicked;
     public event EventHandler? NextSessionClicked;
+    public event EventHandler<TimeSpan>? SeekRequested;
     TimeSpan _position;
     TimeSpan _duration;
     bool _hasTimeline;
+    bool _seeking;
     ImageSource? _art;
     ImageSource? _painted;
     double _slot = MediaArtLayout.HorizontalSize;
@@ -78,6 +80,34 @@ public partial class ExpandedMediaView : UserControl
             Raise(e.Delta > 0 ? PreviousSessionClicked : NextSessionClicked, e);
         };
         Track.SizeChanged += (_, _) => ApplyProgress();
+        Track.MouseLeftButtonDown += (_, e) =>
+        {
+            if (!_hasTimeline || _duration <= TimeSpan.Zero)
+                return;
+            e.Handled = true;
+            _seeking = true;
+            Track.CaptureMouse();
+            PreviewSeek(e.GetPosition(Track).X);
+        };
+        Track.MouseMove += (_, e) =>
+        {
+            if (!_seeking)
+                return;
+            e.Handled = true;
+            PreviewSeek(e.GetPosition(Track).X);
+        };
+        Track.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_seeking)
+                return;
+            e.Handled = true;
+            _seeking = false;
+            Track.ReleaseMouseCapture();
+            var target = PreviewSeek(e.GetPosition(Track).X);
+            if (target is { } pos)
+                SeekRequested?.Invoke(this, pos);
+        };
+        Track.LostMouseCapture += (_, _) => _seeking = false;
         AutomationProperties.SetName(Play, "播放或暂停");
         AutomationProperties.SetName(Previous, "上一首");
         AutomationProperties.SetName(Next, "下一首");
@@ -120,8 +150,38 @@ public partial class ExpandedMediaView : UserControl
         Note.Visibility = Visibility.Collapsed;
     }
 
+    public bool IsTrackHit(Point screenPoint)
+    {
+        if (!IsVisible || !Track.IsVisible || Track.ActualWidth < 1)
+            return false;
+        try
+        {
+            var local = Track.PointFromScreen(screenPoint);
+            return local.X >= -4 && local.Y >= -4 && local.X <= Track.ActualWidth + 4 && local.Y <= Track.ActualHeight + 4;
+        }
+        catch { return false; }
+    }
+
+    public void SetAccent(Brush brush)
+    {
+        Progress.Background = brush;
+    }
+
+    TimeSpan? PreviewSeek(double x)
+    {
+        if (!_hasTimeline || _duration <= TimeSpan.Zero || Track.ActualWidth < 1)
+            return null;
+        double ratio = Math.Clamp(x / Track.ActualWidth, 0, 1);
+        var pos = TimeSpan.FromTicks((long)Math.Round(_duration.Ticks * ratio));
+        _position = pos;
+        ApplyProgress();
+        return pos;
+    }
+
     public void SetProgress(TimeSpan position, TimeSpan duration, bool hasTimeline)
     {
+        if (_seeking)
+            return;
         _position = position;
         _duration = duration;
         _hasTimeline = hasTimeline;

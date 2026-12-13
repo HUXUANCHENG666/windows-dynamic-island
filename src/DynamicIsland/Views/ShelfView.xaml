@@ -1,0 +1,46 @@
+<UserControl x:Class="DynamicIsland.Views.ShelfView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <Grid Margin="14,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Ellipse x:Name="AccentDot" Width="8" Height="8" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TitleText" Text="文件暂存" FontSize="13.5" FontWeight="SemiBold" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CountText" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="CopyAllButton" CornerRadius="11" Padding="9,3" Margin="0,0,5,0">
+                    <TextBlock x:Name="CopyAllText" Text="复制全部" FontSize="11.5" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="ClearButton" CornerRadius="11" Padding="9,3" Margin="0,0,5,0">
+                    <TextBlock x:Name="ClearText" Text="清空" FontSize="11.5" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="CloseButton" CornerRadius="11" Padding="9,3">
+                    <TextBlock x:Name="CloseText" Text="关闭" FontSize="11.5" VerticalAlignment="Center"/>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Border x:Name="EmptyState" CornerRadius="14" BorderThickness="1.2" Padding="14">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock x:Name="EmptyTitle" Text="把文件或图片拖到灵动岛上暂存" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="EmptyHint" Text="切到微信、浏览器或文件夹时，再直接从这里拖出或点击复制" FontSize="11.5" Margin="0,5,0,0" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                </StackPanel>
+            </Border>
+            <ScrollViewer x:Name="ItemScroll"
+                          Visibility="Collapsed"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Focusable="False"
+                          CanContentScroll="False">
+                <StackPanel x:Name="ItemList"/>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -24,6 +24,7 @@ public sealed record NowPlaying
     public DateTime TimelineUpdatedUtc { get; init; }
     public BitmapSource? Art { get; init; }
     public string ArtKey { get; init; } = "";
+    public RgbColor Accent { get; init; } = AccentColorMath.DefaultAccent;
     public int SessionIndex { get; init; }
     public int SessionCount { get; init; }
 
@@ -146,6 +147,49 @@ sealed class MediaService : IDisposable
         catch (Exception ex)
         {
             Log.Error("previous", ex);
+        }
+    }
+
+    public async Task SeekAsync(TimeSpan position)
+    {
+        var session = SelectedSession();
+        if (session == null)
+            return;
+        if (position < TimeSpan.Zero)
+            position = TimeSpan.Zero;
+        try
+        {
+            if (await session.TryChangePlaybackPositionAsync(position.Ticks))
+            {
+                Current = Current with { Position = position, TimelineUpdatedUtc = DateTime.UtcNow };
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("seek", ex);
+        }
+    }
+
+    internal static RgbColor ExtractAccent(BitmapSource? bitmap)
+    {
+        if (bitmap == null || bitmap.PixelWidth < 2 || bitmap.PixelHeight < 2)
+            return AccentColorMath.DefaultAccent;
+        try
+        {
+            var src = bitmap.Format == System.Windows.Media.PixelFormats.Bgra32
+                ? bitmap
+                : new FormatConvertedBitmap(bitmap, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            int w = src.PixelWidth;
+            int h = src.PixelHeight;
+            int stride = w * 4;
+            var pixels = new byte[stride * h];
+            src.CopyPixels(pixels, stride, 0);
+            return AccentColorMath.ExtractDominant(pixels, w, h, stride);
+        }
+        catch
+        {
+            return AccentColorMath.DefaultAccent;
         }
     }
 
@@ -314,6 +358,7 @@ sealed class MediaService : IDisposable
             TimelineUpdatedUtc = updated == default ? DateTime.UtcNow : updated,
             Art = props.Thumbnail == null ? null : (sameArt ? Current.Art : Current.Art),
             ArtKey = artKey,
+            Accent = sameArt ? Current.Accent : AccentColorMath.DefaultAccent,
             SessionIndex = _display.Index,
             SessionCount = _display.Count
         };
@@ -392,7 +437,8 @@ sealed class MediaService : IDisposable
                 image.Freeze();
                 if (selected.Id != _display.CommandTarget)
                     return;
-                Current = Current with { Art = image, ArtKey = artKey };
+                var accent = ExtractAccent(image);
+                Current = Current with { Art = image, ArtKey = artKey, Accent = accent };
                 Changed?.Invoke(this, EventArgs.Empty);
             });
         }

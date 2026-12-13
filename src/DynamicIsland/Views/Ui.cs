@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace DynamicIsland.Views;
 
@@ -14,6 +15,8 @@ sealed class HoverFill
 
 static class Ui
 {
+    static readonly CubicEase PressEase = new() { EasingMode = EasingMode.EaseOut };
+
     public static void Hover(Border border, Brush normal, Brush hover)
     {
         var fill = new HoverFill { Normal = normal, Hover = hover };
@@ -25,10 +28,23 @@ static class Ui
         Paint(border, fill);
         border.Focusable = false;
         border.Cursor = Cursors.Hand;
+        var scale = EnsureScaleTransform(border);
         border.MouseEnter += (_, _) => Paint(border, fill);
-        border.MouseLeave += (_, _) => Paint(border, fill);
-        border.PreviewMouseLeftButtonDown += (_, _) => Paint(border, fill);
-        border.PreviewMouseLeftButtonUp += (_, _) => Paint(border, fill);
+        border.MouseLeave += (_, _) =>
+        {
+            Paint(border, fill);
+            AnimateScale(scale, 1.0, 140);
+        };
+        border.PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            Paint(border, fill);
+            AnimateScale(scale, 0.94, 70);
+        };
+        border.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            Paint(border, fill);
+            AnimateScale(scale, 1.0, 160);
+        };
     }
 
     public static void Paint(Border border, HoverFill fill)
@@ -44,5 +60,24 @@ static class Ui
     {
         if (!string.Equals(block.Text, value, StringComparison.Ordinal))
             block.Text = value;
+    }
+
+    static ScaleTransform EnsureScaleTransform(FrameworkElement element)
+    {
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+        if (element.RenderTransform is ScaleTransform existing)
+            return existing;
+        var scale = new ScaleTransform(1.0, 1.0);
+        element.RenderTransform = scale;
+        return scale;
+    }
+
+    static void AnimateScale(ScaleTransform scale, double target, int ms)
+    {
+        var duration = new Duration(TimeSpan.FromMilliseconds(ms));
+        var animX = new DoubleAnimation(target, duration) { EasingFunction = PressEase };
+        var animY = new DoubleAnimation(target, duration) { EasingFunction = PressEase };
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
     }
 }

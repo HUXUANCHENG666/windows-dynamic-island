@@ -110,8 +110,9 @@ internal static class Program
             Check(host.Settings.IslandSkin == "acrylic", "native acrylic skin applies immediately");
             Get<RadioButton>(w, "SkinGlass").IsChecked = true;
             Get<RadioButton>(w, "PerfPowerSave").IsChecked = true;
+            Get<RadioButton>(w, "IdleBoth").IsChecked = true;
             Get<RadioButton>(w, "DirZhEn").IsChecked = true;
-            Check(host.Settings.IslandSkin == "glass" && host.Settings.PerformanceMode == "powersave" && host.Settings.TranslateDirection == TranslatePolicy.ToSetting(TranslateDirection.ChineseToEnglish), "appearance, performance and direction apply immediately");
+            Check(host.Settings.IslandSkin == "glass" && host.Settings.PerformanceMode == "powersave" && host.Settings.IdleCapsuleStyle == "both" && host.Settings.TranslateDirection == TranslatePolicy.ToSetting(TranslateDirection.ChineseToEnglish), "appearance, performance, idle capsule and direction apply immediately");
             foreach (RadioButton button in Get<WrapPanel>(w, "DockOptions").Children) button.IsChecked = true;
             Check(host.Anchor == DockAnchor.BottomRight, "all eight docking choices dispatch");
             ((RadioButton)Get<WrapPanel>(w, "MonitorOptions").Children[1]).IsChecked = true;
@@ -200,6 +201,8 @@ internal sealed class MemorySettings : ISettingsController
     public IReadOnlyList<string> RunningProcesses() => ["editor", "browser", "existing"];
     public void Skin(IslandSkin skin) { Settings.IslandSkin = AppearancePolicy.ToSetting(skin); Writes++; }
     public void Performance(PerformanceProfile profile) { Settings.PerformanceMode = AppearancePolicy.ToSetting(profile); Writes++; }
+    public void IdleCapsule(IdleCapsuleStyle style) { Settings.IdleCapsuleStyle = AppearancePolicy.ToSetting(style); Writes++; }
+    public void VisualGlows(bool ambientGlow, bool edgeGlow) { Settings.ShowAmbientGlow = ambientGlow; Settings.ShowEdgeGlow = edgeGlow; Writes++; }
     public void Direction(TranslateDirection value) { Settings.TranslateDirection = TranslatePolicy.ToSetting(value); Writes++; }
     public void LiveLanguages(string source, string target) { Settings.LiveSourceLanguage = source; Settings.LiveTargetLanguage = target; Writes++; }
     public void Api(TranslateApiOptions active, IReadOnlyList<TranslateApiOptions> profiles)

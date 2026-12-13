@@ -168,6 +168,23 @@ internal sealed class IslandTranslationCoordinator
         ConfirmTranslation();
     }
 
+    public void SuppressClipboardEcho() => _translate.SuppressClipboardEcho();
+
+    public void TranslateTextDirectly(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0 || trimmed.Length > TranslatePolicy.MaxInviteChars || !TranslatePolicy.ContainsLanguage(trimmed))
+        {
+            _window.ShowToast("翻译", "这段文字无法翻译");
+            return;
+        }
+        _translate.SetPending(trimmed);
+        _window.TranslateNotice.ShowInvite(trimmed);
+        _director.PushNotice(IslandMode.Translate, DateTime.UtcNow);
+        _window.Nudge();
+        ConfirmTranslation();
+    }
+
     public void OnClipboardInvite()
     {
         string text;
@@ -182,6 +199,7 @@ internal sealed class IslandTranslationCoordinator
             return;
         }
 
+        _window.RecordClipboardHistory(text);
         if (!_translate.OfferClipboard(text))
             return;
         _window.TranslateNotice.ShowInvite(_translate.PendingText ?? text);

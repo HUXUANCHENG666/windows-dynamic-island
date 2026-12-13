@@ -102,6 +102,13 @@ public partial class SettingsWindow : Window
             PerfAuto.IsChecked = perf == PerformanceProfile.Auto;
             PerfQuality.IsChecked = perf == PerformanceProfile.Quality;
             PerfPowerSave.IsChecked = perf == PerformanceProfile.PowerSave;
+            var idleStyle = AppearancePolicy.ParseIdleCapsule(settings.IdleCapsuleStyle);
+            IdleMinimal.IsChecked = idleStyle == IdleCapsuleStyle.Minimal;
+            IdleClock.IsChecked = idleStyle == IdleCapsuleStyle.Clock;
+            IdleStats.IsChecked = idleStyle == IdleCapsuleStyle.Stats;
+            IdleBoth.IsChecked = idleStyle == IdleCapsuleStyle.ClockAndStats;
+            AmbientGlowToggle.IsChecked = settings.ShowAmbientGlow;
+            EdgeGlowToggle.IsChecked = settings.ShowEdgeGlow;
             var direction = TranslatePolicy.Parse(settings.TranslateDirection);
             DirAuto.IsChecked = direction == TranslateDirection.Auto;
             DirZhEn.IsChecked = direction == TranslateDirection.ChineseToEnglish;
@@ -184,6 +191,16 @@ public partial class SettingsWindow : Window
     {
         if (!_loading && sender is RadioButton { Tag: string tag } && Enum.TryParse<PerformanceProfile>(tag, out var profile))
             _host.Performance(profile);
+    }
+    void IdleCapsule_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_loading && sender is RadioButton { Tag: string tag } && Enum.TryParse<IdleCapsuleStyle>(tag, out var style))
+            _host.IdleCapsule(style);
+    }
+    void Glow_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loading)
+            _host.VisualGlows(AmbientGlowToggle.IsChecked == true, EdgeGlowToggle.IsChecked == true);
     }
     void LiveLang_Changed(object sender, SelectionChangedEventArgs e)
     {

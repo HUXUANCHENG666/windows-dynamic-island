@@ -12,6 +12,13 @@ sealed class WaveformControl : FrameworkElement
     public double Phase { get; private set; }
     public double Level { get; private set; } = 0.65;
     public bool Playing { get; private set; }
+    Brush _accent = Brushes.White;
+
+    public void SetAccent(Brush brush)
+    {
+        _accent = brush;
+        InvalidateVisual();
+    }
 
     public void Set(double phase, double level, bool playing)
     {
@@ -49,7 +56,7 @@ sealed class WaveformControl : FrameworkElement
 
             double x = x0 + i * (barWidth + gap);
             var rect = new Rect(x, mid - height / 2, barWidth, height);
-            dc.DrawRoundedRectangle(Brushes.White, null, rect, barWidth / 2, barWidth / 2);
+            dc.DrawRoundedRectangle(_accent, null, rect, barWidth / 2, barWidth / 2);
         }
     }
 }

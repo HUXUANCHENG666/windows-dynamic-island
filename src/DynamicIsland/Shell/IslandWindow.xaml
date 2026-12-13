@@ -5,6 +5,7 @@
         Title="灵动岛"
         WindowStyle="None"
         AllowsTransparency="True"
+        AllowDrop="True"
         Background="Transparent"
         ShowInTaskbar="False"
         Topmost="True"
@@ -29,8 +30,11 @@
                 <Path x:Name="GlassSpecular" IsHitTestVisible="False"/>
                 <Path x:Name="GlassLip" IsHitTestVisible="False"/>
             </Grid>
+            <Path x:Name="AmbientGlow" IsHitTestVisible="False" Opacity="0"/>
             <Path x:Name="PillStroke" IsHitTestVisible="False"/>
+            <Path x:Name="EdgeGlowStroke" IsHitTestVisible="False" StrokeThickness="2.2" Opacity="0"/>
             <Grid x:Name="ContentHost">
+                <views:CompactIdleView x:Name="CompactIdle"/>
                 <views:CompactMediaView x:Name="CompactMedia"/>
                 <views:CompactTimerView x:Name="CompactTimer"/>
                 <views:ExpandedIdleView x:Name="ExpandedIdle"/>
@@ -42,6 +46,8 @@
                 <views:TranslateView x:Name="TranslateNotice"/>
                 <views:CameraView x:Name="CameraNotice"/>
                 <views:LiveTranslateView x:Name="LiveTranslateNotice"/>
+                <views:ShelfView x:Name="ShelfCard"/>
+                <views:ClipboardHistoryView x:Name="ClipboardCard"/>
             </Grid>
         </Grid>
     </Canvas>

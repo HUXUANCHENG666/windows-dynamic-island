@@ -170,6 +170,25 @@
                                         <RadioButton x:Name="PerfPowerSave" GroupName="Perf" Tag="PowerSave" Content="核显节能" Checked="Perf_Changed"/>
                                     </WrapPanel>
                                     <TextBlock Text="自动档会识别集成显卡并降低玻璃渲染分辨率与静置刷新率，同时减轻 Whisper 推理负担。" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="空闲胶囊表现形式" Style="{StaticResource SectionTitle}"/>
+                                    <WrapPanel>
+                                        <RadioButton x:Name="IdleMinimal" GroupName="IdleStyle" Tag="Minimal" Content="纯胶囊" Checked="IdleCapsule_Changed"/>
+                                        <RadioButton x:Name="IdleClock" GroupName="IdleStyle" Tag="Clock" Content="精简时钟" Checked="IdleCapsule_Changed"/>
+                                        <RadioButton x:Name="IdleStats" GroupName="IdleStyle" Tag="Stats" Content="系统监控" Checked="IdleCapsule_Changed"/>
+                                        <RadioButton x:Name="IdleBoth" GroupName="IdleStyle" Tag="ClockAndStats" Content="时钟 + 监控" Checked="IdleCapsule_Changed"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="无音乐播放时，紧凑胶囊可常驻显示当前时间、CPU 与实时下载速率。" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="动态氛围光效" Style="{StaticResource SectionTitle}"/>
+                                    <Grid Margin="0,4,0,6">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0"><TextBlock Text="专辑封面氛围光" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="波形、进度条与胶囊微光跟随当前歌曲封面主色平滑过渡。" Style="{StaticResource Hint}"/></StackPanel>
+                                        <ToggleButton x:Name="AmbientGlowToggle" Grid.Column="1" Style="{StaticResource Switch}" Click="Glow_Click" AutomationProperties.Name="专辑封面氛围光" VerticalAlignment="Top"/>
+                                    </Grid>
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0"><TextBlock Text="动态边缘呼吸流光" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="充电、低电量、实时翻译、专注计时与文件拖放时沿轮廓呈现柔和呼吸光效。" Style="{StaticResource Hint}"/></StackPanel>
+                                        <ToggleButton x:Name="EdgeGlowToggle" Grid.Column="1" Style="{StaticResource Switch}" Click="Glow_Click" AutomationProperties.Name="动态边缘呼吸流光" VerticalAlignment="Top"/>
+                                    </Grid>
                                     <TextBlock Text="显示器" Style="{StaticResource SectionTitle}"/>
                                     <WrapPanel x:Name="MonitorOptions"/>
                                     <TextBlock Text="停靠位置" Style="{StaticResource SectionTitle}"/>
@@ -244,7 +263,7 @@
                                     <TextBlock Text="翻译" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                                     <WrapPanel><Button x:Name="ActTranslate" Content="翻译剪贴板" Tag="clipboard" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActRecall" Content="上次翻译" Tag="recall" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActLiveTranslate" Content="实时翻译" Tag="live" Click="Tool_Click" Margin="0,0,8,8"/></WrapPanel>
                                     <TextBlock Text="计时与捕捉" Style="{StaticResource SectionTitle}"/>
-                                    <WrapPanel><Button x:Name="ActCamera" Content="摄像头" Tag="camera" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActStopwatch" Content="秒表" Tag="stopwatch" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActFocus" Content="专注 25 分钟" Tag="focus" Click="Tool_Click" Margin="0,0,8,8"/></WrapPanel>
+                                    <WrapPanel><Button x:Name="ActCamera" Content="摄像头" Tag="camera" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActStopwatch" Content="秒表" Tag="stopwatch" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActFocus" Content="专注 25 分钟" Tag="focus" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActShelf" Content="文件暂存托盘" Tag="shelf" Click="Tool_Click" Margin="0,0,8,8"/><Button x:Name="ActHistory" Content="剪贴板历史" Tag="history" Click="Tool_Click" Margin="0,0,8,8"/></WrapPanel>
                                     <TextBlock Text="诊断" Style="{StaticResource SectionTitle}"/><Button x:Name="ActLog" Content="打开日志" Tag="log" Click="Tool_Click" HorizontalAlignment="Left"/>
                                     <TextBlock Text="日志保留现有本地诊断，不包含接口密钥和屏幕内容。" Style="{StaticResource Hint}"/>
                                 </StackPanel>
