@@ -29,6 +29,28 @@ public static class TouchPolicy
 
     public static readonly TimeSpan LongPressDuration = TimeSpan.FromMilliseconds(420);
     public static readonly TimeSpan TouchOutsideCollapseDelay = TimeSpan.FromMilliseconds(120);
+    public static readonly TimeSpan DoubleClickWindow = TimeSpan.FromMilliseconds(380);
+    public static readonly TimeSpan TouchDoubleTapWait = TimeSpan.FromMilliseconds(240);
+
+    public static bool IsDoubleClick(
+        DateTime previousUtc,
+        double prevX,
+        double prevY,
+        DateTime currentUtc,
+        double x,
+        double y,
+        double dpi)
+    {
+        if (previousUtc == default)
+            return false;
+        var dt = currentUtc - previousUtc;
+        if (dt < TimeSpan.Zero || dt > DoubleClickWindow)
+            return false;
+        double maxDist = 14.0 * Math.Max(0.75, dpi);
+        double dx = x - prevX;
+        double dy = y - prevY;
+        return dx * dx + dy * dy <= maxDist * maxDist;
+    }
 
     public static PointerKind ClassifyExtraInfo(long extraInfo)
     {

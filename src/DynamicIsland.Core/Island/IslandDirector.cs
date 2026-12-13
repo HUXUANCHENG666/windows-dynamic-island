@@ -21,9 +21,17 @@ public sealed class IslandDirector
     public bool ClipboardHistoryOpen { get; private set; }
     public bool QuickMenuOpen { get; private set; }
     public bool TouchSession { get; private set; }
+    public bool PreferIdleHome { get; private set; }
     public bool FileDragHover { get; private set; }
     public string? LastTranslation { get; private set; }
     public bool TranslationCopied { get; private set; }
+
+    /// <summary>当前展开卡片能否在播放/计时与原主界面之间双击互切。</summary>
+    public bool CanToggleHomeView =>
+        Expanded
+        && _notice is null
+        && Ambient != AmbientKind.Idle
+        && Mode is IslandMode.Idle or IslandMode.Media or IslandMode.Timer;
 
     /// <summary>全屏或隐身时收成小点。提示弹出来的那一会儿不是小点。</summary>
     public bool ShowAsDot => Occluded && !Expanded;
@@ -78,11 +86,60 @@ public sealed class IslandDirector
         _ => IslandMode.Idle
     };
 
+    IslandMode EffectiveAmbientMode() => PreferIdleHome ? IslandMode.Idle : Map(Ambient);
+
     public void SetAmbient(AmbientKind ambient)
     {
+        bool changed = Ambient != ambient;
         Ambient = ambient;
+        if (changed)
+            PreferIdleHome = false;
         if (_notice is null && Mode != IslandMode.Camera && !LiveTranslateOpen && !ShelfOpen && !ClipboardHistoryOpen && !QuickMenuOpen && !_translationOpen)
-            Mode = Map(ambient);
+            Mode = EffectiveAmbientMode();
+    }
+
+    /// <summary>在播放/计时界面与原主界面（时钟+监控+快捷工具）之间手动互切，并保持到再次切回或状态变化。</summary>
+    public bool ToggleHomeView()
+    {
+        if (!CanToggleHomeView)
+            return false;
+
+        if (Mode is IslandMode.Media or IslandMode.Timer)
+        {
+            PreferIdleHome = true;
+            Mode = IslandMode.Idle;
+        }
+        else if (Mode == IslandMode.Idle && PreferIdleHome)
+        {
+            PreferIdleHome = false;
+            Mode = Map(Ambient);
+        }
+        else
+        {
+            return false;
+        }
+
+        Expanded = true;
+        _expandAt = null;
+        _collapseAt = null;
+        return true;
+    }
+
+    /// <summary>主动清除“停留原主界面”偏好（例如用户主动启动计时器或播放状态/曲目发生实质变化）。</summary>
+    public void ClearHomePreference()
+    {
+        if (!PreferIdleHome)
+            return;
+        PreferIdleHome = false;
+        if (_notice is null && Mode == IslandMode.Idle && !CameraOpen && !LiveTranslateOpen && !ShelfOpen && !ClipboardHistoryOpen && !QuickMenuOpen && !_translationOpen)
+            Mode = Map(Ambient);
+    }
+
+    /// <summary>播放状态（播放/暂停）或切歌变化时自动结束“停留原主界面”，恢复呈现播放界面。</summary>
+    public void NotifyPlaybackChanged()
+    {
+        if (Ambient == AmbientKind.Media)
+            ClearHomePreference();
     }
 
     public void SetOccluded(bool occluded, DateTime now)
@@ -97,11 +154,11 @@ public sealed class IslandDirector
         if (_translationOpen && Mode == IslandMode.Translate)
         {
             ParkTranslation();
-            Mode = Map(Ambient);
+            Mode = EffectiveAmbientMode();
         }
         else if (Mode is IslandMode.Shelf or IslandMode.ClipboardHistory or IslandMode.QuickMenu)
         {
-            Mode = Map(Ambient);
+            Mode = EffectiveAmbientMode();
         }
 
         TouchSession = false;
@@ -131,7 +188,7 @@ public sealed class IslandDirector
         CameraOpen = false;
         if (Mode != IslandMode.Camera)
             return;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         _expandAt = null;
         if (Occluded || !PointerInside)
         {
@@ -161,7 +218,7 @@ public sealed class IslandDirector
         LiveTranslateOpen = false;
         if (Mode != IslandMode.LiveTranslate)
             return;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         _expandAt = null;
         if (Occluded || !PointerInside)
         {
@@ -192,7 +249,7 @@ public sealed class IslandDirector
         FileDragHover = false;
         if (Mode != IslandMode.Shelf)
             return;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         _expandAt = null;
         if (Occluded || !PointerInside || TouchSession)
         {
@@ -223,7 +280,7 @@ public sealed class IslandDirector
         ClipboardHistoryOpen = false;
         if (Mode != IslandMode.ClipboardHistory)
             return;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         _expandAt = null;
         if (Occluded || !PointerInside || TouchSession)
         {
@@ -269,7 +326,7 @@ public sealed class IslandDirector
             return;
         }
 
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         if (collapse || Occluded || !PointerInside || TouchSession)
         {
             TouchSession = false;
@@ -361,7 +418,7 @@ public sealed class IslandDirector
             return;
 
         _notice = null;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         Expanded = false;
     }
 
@@ -420,7 +477,7 @@ public sealed class IslandDirector
         _dropTranslationOnCollapse = false;
         _reopenTranslation = false;
         if (_notice is null && Mode == IslandMode.Translate)
-            Mode = Map(Ambient);
+            Mode = EffectiveAmbientMode();
         _translationOpen = false;
         if (_notice is null)
             Expanded = false;
@@ -439,7 +496,7 @@ public sealed class IslandDirector
         _reopenTranslation = false;
         if (_notice is null && Mode == IslandMode.Translate)
         {
-            Mode = Map(Ambient);
+            Mode = EffectiveAmbientMode();
             Expanded = false;
             _expandAt = null;
             _collapseAt = null;
@@ -635,7 +692,7 @@ public sealed class IslandDirector
             {
                 ClipboardHistoryOpen = false;
                 QuickMenuOpen = false;
-                Mode = Map(Ambient);
+                Mode = EffectiveAmbientMode();
             }
 
             TouchSession = false;
@@ -730,7 +787,7 @@ public sealed class IslandDirector
         }
 
         _resumeTranslation = false;
-        Mode = Map(Ambient);
+        Mode = EffectiveAmbientMode();
         if (Occluded || !PointerInside)
         {
             Expanded = false;

@@ -160,7 +160,8 @@
                     <WrapPanel x:Name="MonitorWrap" Margin="0,0,0,8"/>
 
                     <TextBlock x:Name="LblDock" Text="停靠位置" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
-                    <WrapPanel x:Name="DockWrap" Margin="0,0,0,4"/>
+                    <WrapPanel x:Name="DockWrap" Margin="0,0,0,6"/>
+                    <TextBlock Text="提示：播放或计时展开时，双击空白区可与原主界面互切。" FontSize="11" Foreground="#B8C4D4" Margin="2,2,0,4" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <!-- Tab 1: 快捷工具自定义（显隐 + 排位）与快捷触发 -->

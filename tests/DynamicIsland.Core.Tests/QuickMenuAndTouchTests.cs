@@ -117,4 +117,52 @@ public sealed class QuickMenuAndTouchTests
         IdleToolsPolicy.Reset(restored);
         Assert.Equal(IdleToolsPolicy.DefaultOrder, IdleToolsPolicy.VisibleTools(restored));
     }
+
+    [Fact]
+    public void DoubleClickAndPreferIdleHome_SwitchesAndRemembersUntilToggledOrPlaybackChanges()
+    {
+        var t0 = new DateTime(2026, 12, 13, 12, 30, 0, DateTimeKind.Utc);
+        Assert.True(TouchPolicy.IsDoubleClick(t0, 100, 100, t0.AddMilliseconds(220), 108, 106, 1.0));
+        Assert.False(TouchPolicy.IsDoubleClick(t0, 100, 100, t0.AddMilliseconds(500), 100, 100, 1.0));
+        Assert.False(TouchPolicy.IsDoubleClick(t0, 100, 100, t0.AddMilliseconds(150), 130, 100, 1.0));
+
+        var director = new IslandDirector();
+        director.SetAmbient(AmbientKind.Media);
+        director.Click(t0);
+        Assert.Equal(IslandMode.Media, director.Mode);
+        Assert.True(director.CanToggleHomeView);
+
+        // 双击空白区切回原主界面
+        Assert.True(director.ToggleHomeView());
+        Assert.True(director.PreferIdleHome);
+        Assert.Equal(IslandMode.Idle, director.Mode);
+
+        // 收起后再展开仍记忆在原主界面
+        director.CollapseNow(t0.AddMilliseconds(100));
+        Assert.False(director.Expanded);
+        Assert.Equal(IslandMode.Idle, director.Mode);
+        director.Click(t0.AddMilliseconds(500));
+        Assert.Equal(IslandMode.Idle, director.Mode);
+
+        // 收起态收到音量提示后，结束依然回到记忆的原主界面
+        director.CollapseNow(t0.AddMilliseconds(900));
+        director.PushNotice(IslandMode.Volume, t0.AddSeconds(1), TimeSpan.FromMilliseconds(500));
+        Assert.Equal(IslandMode.Volume, director.Mode);
+        director.Tick(t0.AddSeconds(2));
+        Assert.Equal(IslandMode.Idle, director.Mode);
+        director.Click(t0.AddSeconds(2.1));
+        Assert.Equal(IslandMode.Idle, director.Mode);
+
+        // 再次双击切回播放卡片
+        Assert.True(director.ToggleHomeView());
+        Assert.False(director.PreferIdleHome);
+        Assert.Equal(IslandMode.Media, director.Mode);
+
+        // 再次切回原主界面后，若播放状态/切歌变化则自动恢复播放界面
+        Assert.True(director.ToggleHomeView());
+        Assert.Equal(IslandMode.Idle, director.Mode);
+        director.NotifyPlaybackChanged();
+        Assert.False(director.PreferIdleHome);
+        Assert.Equal(IslandMode.Media, director.Mode);
+    }
 }

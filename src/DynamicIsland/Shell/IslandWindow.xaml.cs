@@ -43,6 +43,10 @@ public partial class IslandWindow : Window, IIslandShellActions
     double _resizeBaseW;
     double _resizeBaseH;
     long _quickMenuOpenedTick;
+    DateTime _lastBlankClickUtc;
+    Point _lastBlankClickScreen;
+    bool _eatNextBlankUp;
+    DateTime? _pendingTouchCollapseAt;
     int _frameCount;
     double _frameWindow;
     TimeSpan _lastRender;
@@ -406,6 +410,7 @@ public partial class IslandWindow : Window, IIslandShellActions
         }
 
         bool slow = _director.HasScheduledWork || _director.QuickMenuOpen || _director.TouchSession || _drag.IsDragArmed
+            || _pendingTouchCollapseAt != null
             || _features.IsTimerRunning || waveform || clock || _director.Mode == IslandMode.Timer || glass;
         if ((slow || animate) && !_slowLive)
         {
@@ -531,6 +536,12 @@ public partial class IslandWindow : Window, IIslandShellActions
 
         CheckPointer();
         var now = DateTime.UtcNow;
+        if (_pendingTouchCollapseAt is DateTime collapseDue && now >= collapseDue)
+        {
+            _pendingTouchCollapseAt = null;
+            if (_director.TouchSession && _director.Expanded && _director.Mode is IslandMode.Idle or IslandMode.Media or IslandMode.Timer)
+                _director.CollapseNow(now);
+        }
         _director.Tick(now);
         _translation.PaintTranslationRecall();
 
@@ -610,6 +621,7 @@ public partial class IslandWindow : Window, IIslandShellActions
                 break;
             case NativeMethods.WM_LBUTTONDOWN:
                 LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
+                _eatNextBlankUp = false;
                 var press = _translation.HitTranslation();
                 bool blockDrag = HitInteractiveCardControl();
                 if (press == TranslationHit.ResultText || _translation.HitCaptionScroll())
@@ -620,6 +632,19 @@ public partial class IslandWindow : Window, IIslandShellActions
                         && !_director.LiveTranslateOpen
                         && !_director.CameraOpen;
                     _drag.ArmDrag(LastPointerKind, allowLongPress);
+                }
+                break;
+            case NativeMethods.WM_LBUTTONDBLCLK:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
+                if (CursorOnPill() && !HitInteractiveCardControl() && _director.CanToggleHomeView)
+                {
+                    _drag.CancelArm();
+                    _pendingTouchCollapseAt = null;
+                    _lastBlankClickUtc = default;
+                    _eatNextBlankUp = true;
+                    _director.ToggleHomeView();
+                    Nudge();
+                    handled = true;
                 }
                 break;
             case NativeMethods.WM_RBUTTONDOWN:
@@ -676,6 +701,13 @@ public partial class IslandWindow : Window, IIslandShellActions
                 break;
             case NativeMethods.WM_LBUTTONUP:
                 LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
+                if (_eatNextBlankUp)
+                {
+                    _eatNextBlankUp = false;
+                    _drag.CancelArm();
+                    handled = true;
+                    break;
+                }
                 bool selecting = _director.SelectionHold;
                 if (selecting)
                     _director.SetTranslationSelection(false);
@@ -683,19 +715,55 @@ public partial class IslandWindow : Window, IIslandShellActions
                 _drag.FinishDrag(
                     () =>
                     {
+                        if (HitInteractiveCardControl())
+                            return;
                         if (!_features.TryOpenActiveToast())
                         {
+                            var clickNow = DateTime.UtcNow;
+                            bool hasPt = NativeMethods.GetCursorPos(out var upPt);
+                            if (_director.CanToggleHomeView && hasPt
+                                && TouchPolicy.IsDoubleClick(_lastBlankClickUtc, _lastBlankClickScreen.X, _lastBlankClickScreen.Y, clickNow, upPt.X, upPt.Y, CurrentDpi()))
+                            {
+                                _pendingTouchCollapseAt = null;
+                                _lastBlankClickUtc = default;
+                                _director.ToggleHomeView();
+                                Nudge();
+                                return;
+                            }
+
+                            if (hasPt)
+                            {
+                                _lastBlankClickUtc = clickNow;
+                                _lastBlankClickScreen = new Point(upPt.X, upPt.Y);
+                            }
+
                             if (_director.ShowAsDot)
+                            {
+                                _pendingTouchCollapseAt = null;
                                 _features.OpenQuickMenu(fromTouch: isTouchUp);
+                            }
                             else if (isTouchUp)
-                                _director.Tap(DateTime.UtcNow);
+                            {
+                                if (_director.CanToggleHomeView)
+                                    _pendingTouchCollapseAt = clickNow + TouchPolicy.TouchDoubleTapWait;
+                                else
+                                {
+                                    _pendingTouchCollapseAt = null;
+                                    _director.Tap(clickNow);
+                                }
+                            }
                             else
-                                _director.Click(DateTime.UtcNow);
+                            {
+                                _pendingTouchCollapseAt = null;
+                                _director.Click(clickNow);
+                            }
                             Nudge();
                         }
                     },
                     swipe =>
                     {
+                        _pendingTouchCollapseAt = null;
+                        _lastBlankClickUtc = default;
                         if (swipe == TouchSwipeAction.Collapse)
                             _director.CollapseNow(DateTime.UtcNow);
                         else

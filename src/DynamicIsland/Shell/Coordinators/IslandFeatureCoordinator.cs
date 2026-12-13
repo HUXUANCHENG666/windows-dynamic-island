@@ -37,6 +37,10 @@ internal sealed class IslandFeatureCoordinator
     DateTime _lastTimerSaveUtc;
     DateTime _chargingPulseUntil;
     bool _lowBattery;
+    bool _lastMediaOpen;
+    bool _lastMediaPlaying;
+    string _lastMediaTitle = "";
+    string _lastMediaArtist = "";
 
     public bool CameraIsOpen => _deviceOpen || _director.CameraOpen || _director.Mode == IslandMode.Camera;
     public bool IsTimerRunning => _timer.IsRunning;
@@ -516,6 +520,7 @@ internal sealed class IslandFeatureCoordinator
     void PinTimer(bool expand)
     {
         _timerPinned = true;
+        _director.ClearHomePreference();
         _director.SetAmbient(AmbientKind.Timer);
         if (expand)
             _director.Click(DateTime.UtcNow);
@@ -536,6 +541,16 @@ internal sealed class IslandFeatureCoordinator
     void OnMedia()
     {
         var now = _services.Media.Current;
+        bool playbackChanged = now.IsOpen && (
+            !_lastMediaOpen
+            || now.IsPlaying != _lastMediaPlaying
+            || !string.Equals(now.DisplayTitle, _lastMediaTitle, StringComparison.Ordinal)
+            || !string.Equals(now.DisplayArtist, _lastMediaArtist, StringComparison.Ordinal));
+        _lastMediaOpen = now.IsOpen;
+        _lastMediaPlaying = now.IsPlaying;
+        _lastMediaTitle = now.DisplayTitle;
+        _lastMediaArtist = now.DisplayArtist;
+
         _window.CompactMedia.SetArt(now.Art);
         _window.ExpandedMedia.Apply(now);
         _timeline.Update(
@@ -545,6 +560,8 @@ internal sealed class IslandFeatureCoordinator
             now.IsPlaying,
             now.TimelineUpdatedUtc == default ? DateTime.UtcNow : now.TimelineUpdatedUtc);
         _director.SetAmbient(AmbientPolicy.Choose(now.IsPlaying, now.IsOpen, _timerPinned));
+        if (playbackChanged)
+            _director.NotifyPlaybackChanged();
         _window.UpdateTooltip();
         _window.Nudge();
     }
