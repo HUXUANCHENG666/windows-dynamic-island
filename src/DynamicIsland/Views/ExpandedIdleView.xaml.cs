@@ -11,6 +11,8 @@ namespace DynamicIsland.Views;
 public partial class ExpandedIdleView : UserControl
 {
     static readonly CultureInfo Chinese = CultureInfo.GetCultureInfo("zh-CN");
+    bool _vertical;
+    SystemSnapshot _lastStats = SystemSnapshot.Empty;
 
     public event EventHandler? StopwatchRequested;
     public event EventHandler? FocusRequested;
@@ -75,7 +77,8 @@ public partial class ExpandedIdleView : UserControl
 
     public void SetSystemStats(SystemSnapshot stats)
     {
-        Ui.Text(StatsLine, SystemStatsFormat.DetailedBar(stats));
+        _lastStats = stats;
+        Ui.Text(StatsLine, _vertical ? SystemStatsFormat.CompactCapsule(stats) : SystemStatsFormat.DetailedBar(stats));
     }
 
     public void SetCounts(int shelfCount, int clipboardCount)
@@ -86,8 +89,10 @@ public partial class ExpandedIdleView : UserControl
 
     public void SetVertical(bool vertical)
     {
-        Actions.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+        _vertical = vertical;
+        Actions.Orientation = Orientation.Horizontal;
         Clock.FontSize = vertical ? 32 : 38;
-        StatsBadge.Visibility = vertical ? Visibility.Collapsed : Visibility.Visible;
+        StatsBadge.Visibility = Visibility.Visible;
+        Ui.Text(StatsLine, _vertical ? SystemStatsFormat.CompactCapsule(_lastStats) : SystemStatsFormat.DetailedBar(_lastStats));
     }
 }
