@@ -13,11 +13,11 @@
                 <TextBlock x:Name="TitleText" Text="剪贴板历史" FontSize="13.5" FontWeight="SemiBold" Margin="7,0,0,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="CountText" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Border x:Name="ClearButton" CornerRadius="11" Padding="9,3" Margin="0,0,5,0">
+            <StackPanel x:Name="HeaderButtons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="ClearButton" CornerRadius="14" MinHeight="30" Padding="11,5" Margin="0,0,5,0">
                     <TextBlock x:Name="ClearText" Text="清空" FontSize="11.5" VerticalAlignment="Center"/>
                 </Border>
-                <Border x:Name="CloseButton" CornerRadius="11" Padding="9,3">
+                <Border x:Name="CloseButton" CornerRadius="14" MinHeight="30" Padding="11,5">
                     <TextBlock x:Name="CloseText" Text="关闭" FontSize="11.5" VerticalAlignment="Center"/>
                 </Border>
             </StackPanel>
@@ -34,6 +34,7 @@
                           Visibility="Collapsed"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
+                          PanningMode="VerticalOnly"
                           Focusable="False"
                           CanContentScroll="False">
                 <StackPanel x:Name="HistoryList"/>

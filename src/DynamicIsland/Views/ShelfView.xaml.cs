@@ -79,7 +79,7 @@ public partial class ShelfView : UserControl
     {
         if (!IsVisible)
             return false;
-        return Hit(ItemScroll, screenPoint) || Hit(EmptyState, screenPoint);
+        return Hit(HeaderButtons, screenPoint) || Hit(ItemScroll, screenPoint) || Hit(EmptyState, screenPoint);
     }
 
     public void Render(IReadOnlyList<ShelfItem> items, bool dragHover)
@@ -110,9 +110,9 @@ public partial class ShelfView : UserControl
         var font = TitleText.FontFamily;
         var row = new Border
         {
-            CornerRadius = new CornerRadius(11),
-            Padding = new Thickness(10, 7, 8, 7),
-            Margin = new Thickness(0, 0, 0, 6),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(11, 9, 8, 9),
+            Margin = new Thickness(0, 0, 0, 7),
             Background = RowBg,
             Cursor = Cursors.SizeAll,
             ToolTip = $"{item.FullPath}\n按住拖动可拖出到其他窗口"
@@ -166,11 +166,12 @@ public partial class ShelfView : UserControl
 
         var copyBtn = new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(8, 3, 8, 3),
+            MinHeight = 30,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 5, 10, 5),
             Margin = new Thickness(0, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "复制", FontFamily = font, FontSize = 11, Foreground = Theme.Title }
+            Child = new TextBlock { Text = "复制", FontFamily = font, FontSize = 11.5, Foreground = Theme.Title, VerticalAlignment = VerticalAlignment.Center }
         };
         Ui.Hover(copyBtn, Theme.Chip, Theme.ChipHover);
         copyBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; CopyOneRequested?.Invoke(this, item.FullPath); };
@@ -178,11 +179,11 @@ public partial class ShelfView : UserControl
 
         var delBtn = new Border
         {
-            Width = 22,
-            Height = 22,
-            CornerRadius = new CornerRadius(11),
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "×", FontFamily = font, FontSize = 13, Foreground = Theme.Artist, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Child = new TextBlock { Text = "×", FontFamily = font, FontSize = 15, Foreground = Theme.Artist, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
         Ui.Hover(delBtn, Brushes.Transparent, Theme.ChipHover);
         delBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; RemoveRequested?.Invoke(this, item.FullPath); };
@@ -208,8 +209,19 @@ public partial class ShelfView : UserControl
             if (e.LeftButton != MouseButtonState.Pressed || _dragCandidatePath != item.FullPath)
                 return;
             var pos = e.GetPosition(row);
-            if (Math.Abs(pos.X - _dragOrigin.X) < 6 && Math.Abs(pos.Y - _dragOrigin.Y) < 6)
+            double dx = Math.Abs(pos.X - _dragOrigin.X);
+            double dy = Math.Abs(pos.Y - _dragOrigin.Y);
+            bool isTouch = e.StylusDevice != null;
+            if (isTouch)
+            {
+                // 触屏下垂直滑动优先交给 ScrollViewer 滚动，横向拖出超过 18 DIP 才启动文件拖出。
+                if (dx < 18 || dx <= dy * 1.4)
+                    return;
+            }
+            else if (dx < 6 && dy < 6)
+            {
                 return;
+            }
             _dragCandidatePath = null;
             if (!File.Exists(item.FullPath) && !Directory.Exists(item.FullPath))
             {

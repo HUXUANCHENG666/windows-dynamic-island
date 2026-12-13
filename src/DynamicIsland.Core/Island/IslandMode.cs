@@ -12,7 +12,8 @@ public enum IslandMode
     Camera,
     LiveTranslate,
     Shelf,
-    ClipboardHistory
+    ClipboardHistory,
+    QuickMenu
 }
 
 public enum AmbientKind

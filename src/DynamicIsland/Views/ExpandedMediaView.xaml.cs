@@ -43,6 +43,7 @@ public partial class ExpandedMediaView : UserControl
         Duration.Foreground = Theme.Quiet;
         TrackBack.Background = Theme.Track;
         Progress.Background = Theme.Title;
+        SeekThumb.Fill = Theme.Title;
         Art.Fill = Theme.Placeholder;
         NotePath.Data = Geometry.Parse(Glyphs.Music);
         NotePath.Fill = Theme.Quiet;
@@ -86,6 +87,9 @@ public partial class ExpandedMediaView : UserControl
                 return;
             e.Handled = true;
             _seeking = true;
+            SeekThumb.Visibility = Visibility.Visible;
+            TrackBack.Height = 6;
+            Progress.Height = 6;
             Track.CaptureMouse();
             PreviewSeek(e.GetPosition(Track).X);
         };
@@ -102,12 +106,21 @@ public partial class ExpandedMediaView : UserControl
                 return;
             e.Handled = true;
             _seeking = false;
+            SeekThumb.Visibility = Visibility.Collapsed;
+            TrackBack.Height = 5;
+            Progress.Height = 5;
             Track.ReleaseMouseCapture();
             var target = PreviewSeek(e.GetPosition(Track).X);
             if (target is { } pos)
                 SeekRequested?.Invoke(this, pos);
         };
-        Track.LostMouseCapture += (_, _) => _seeking = false;
+        Track.LostMouseCapture += (_, _) =>
+        {
+            _seeking = false;
+            SeekThumb.Visibility = Visibility.Collapsed;
+            TrackBack.Height = 5;
+            Progress.Height = 5;
+        };
         AutomationProperties.SetName(Play, "播放或暂停");
         AutomationProperties.SetName(Previous, "上一首");
         AutomationProperties.SetName(Next, "下一首");
@@ -157,7 +170,30 @@ public partial class ExpandedMediaView : UserControl
         try
         {
             var local = Track.PointFromScreen(screenPoint);
-            return local.X >= -4 && local.Y >= -4 && local.X <= Track.ActualWidth + 4 && local.Y <= Track.ActualHeight + 4;
+            return local.X >= -6 && local.Y >= -4 && local.X <= Track.ActualWidth + 6 && local.Y <= Track.ActualHeight + 4;
+        }
+        catch { return false; }
+    }
+
+    public bool IsInteractiveHit(Point screenPoint)
+    {
+        if (!IsVisible)
+            return false;
+        return IsTrackHit(screenPoint)
+            || Hit(Previous, screenPoint)
+            || Hit(Play, screenPoint)
+            || Hit(Next, screenPoint)
+            || (Switcher.Visibility == Visibility.Visible && (Hit(PrevSession, screenPoint) || Hit(NextSession, screenPoint)));
+    }
+
+    static bool Hit(FrameworkElement el, Point screenPoint)
+    {
+        if (!el.IsVisible || el.ActualWidth < 1 || el.ActualHeight < 1)
+            return false;
+        try
+        {
+            var local = el.PointFromScreen(screenPoint);
+            return local.X >= 0 && local.Y >= 0 && local.X <= el.ActualWidth && local.Y <= el.ActualHeight;
         }
         catch { return false; }
     }
@@ -165,6 +201,7 @@ public partial class ExpandedMediaView : UserControl
     public void SetAccent(Brush brush)
     {
         Progress.Background = brush;
+        SeekThumb.Fill = brush;
     }
 
     TimeSpan? PreviewSeek(double x)
@@ -199,6 +236,7 @@ public partial class ExpandedMediaView : UserControl
         if (double.IsNaN(width) || width < 0)
             width = 0;
         Progress.Width = width;
+        SeekThumb.Margin = new Thickness(Math.Clamp(width - 5.5, 0, Math.Max(0, Track.ActualWidth - 11)), 0, 0, 0);
     }
 
     static void SetEnabled(Border border, bool enabled)

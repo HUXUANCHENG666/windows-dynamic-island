@@ -45,6 +45,14 @@ static class Ui
             Paint(border, fill);
             AnimateScale(scale, 1.0, 160);
         };
+        border.LostMouseCapture += (_, _) =>
+        {
+            Paint(border, fill);
+            AnimateScale(scale, 1.0, 140);
+        };
+        border.PreviewTouchDown += (_, _) => AnimateScale(scale, 0.94, 65);
+        border.PreviewTouchUp += (_, _) => AnimateScale(scale, 1.0, 160);
+        border.TouchLeave += (_, _) => AnimateScale(scale, 1.0, 140);
     }
 
     public static void Paint(Border border, HoverFill fill)

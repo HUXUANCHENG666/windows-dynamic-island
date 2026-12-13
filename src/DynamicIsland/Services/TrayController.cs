@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using DynamicIsland.Core.Island;
 using DynamicIsland.Native;
@@ -6,11 +5,14 @@ using DynamicIsland.Shell;
 
 namespace DynamicIsland.Services;
 
+/// <summary>
+/// 轻量系统托盘图标：不再在任务栏附近弹出独立黑菜单窗口，
+/// 左键切换展开灵动岛，右键直接从灵动岛本体展开主题同步的快捷菜单。
+/// </summary>
 sealed class TrayController : IDisposable
 {
     readonly IIslandShellActions _shell;
     readonly HwndSource _source;
-    BlackTrayMenu? _menu;
     IntPtr _icon;
     bool _added;
     long _openedAt = -1;
@@ -49,7 +51,7 @@ sealed class TrayController : IDisposable
     {
         if (msg == NativeMethods.WM_CONTEXTMENU || msg == NativeMethods.WM_RBUTTONUP)
         {
-            ShowMenu();
+            OpenIslandMenu();
             handled = true;
             return IntPtr.Zero;
         }
@@ -59,7 +61,7 @@ sealed class TrayController : IDisposable
         switch (TrayMenuEvents.Decode(lParam.ToInt64()))
         {
             case TrayPointerAction.OpenMenu:
-                ShowMenu();
+                OpenIslandMenu();
                 handled = true;
                 break;
             case TrayPointerAction.Primary:
@@ -71,54 +73,13 @@ sealed class TrayController : IDisposable
         return IntPtr.Zero;
     }
 
-    void ShowMenu()
+    void OpenIslandMenu()
     {
         long now = Environment.TickCount64;
         if (!TrayMenuEvents.ShouldOpen(_openedAt < 0 ? -1 : now - _openedAt))
             return;
         _openedAt = now;
-        // 还在这次点击的回调里，系统才允许我们变成前台。晚了菜单会闪一下就没。
-        NativeMethods.MakeForeground(_source.Handle);
-
-        var previous = _menu;
-        _menu = null;
-        previous?.Close();
-
-        var menu = new BlackTrayMenu(_shell);
-        _menu = menu;
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_menu, menu))
-                _menu = null;
-        };
-        menu.ShowNear(ResolveAnchor());
-        NativeMethods.PostMessage(_source.Handle, NativeMethods.WM_NULL, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    TrayAnchor ResolveAnchor()
-    {
-        bool hasIcon = false;
-        var icon = default(TrayAnchor);
-        var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
-        {
-            cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
-            hWnd = _source.Handle,
-            uID = 1
-        };
-        if (NativeMethods.Shell_NotifyIconGetRect(ref identifier, out var rect) == 0)
-        {
-            int width = rect.Right - rect.Left;
-            int height = rect.Bottom - rect.Top;
-            if (width > 0 && height > 0 && width <= 256 && height <= 256)
-            {
-                hasIcon = true;
-                icon = new TrayAnchor(rect.Left, rect.Top, width, height);
-            }
-        }
-
-        bool hasCursor = NativeMethods.GetCursorPos(out var point);
-        var cursor = hasCursor ? TrayAnchor.Point(point.X, point.Y) : default;
-        return TrayMenuPlacement.ChooseAnchor(hasIcon, icon, hasCursor, cursor);
+        _shell.OpenQuickMenu();
     }
 
     void AddIcon(string tip)
@@ -133,10 +94,12 @@ sealed class TrayController : IDisposable
 
     NativeMethods.NOTIFYICONDATA BaseData() => new()
     {
-        cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONDATA>(),
+        cbSize = MarshalSize(),
         hWnd = _source.Handle,
         uID = 1
     };
+
+    static int MarshalSize() => System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.NOTIFYICONDATA>();
 
     static IntPtr LoadIcon()
     {
@@ -151,8 +114,6 @@ sealed class TrayController : IDisposable
 
     public void Dispose()
     {
-        _menu?.Close();
-        _menu = null;
         if (_added)
         {
             var data = BaseData();

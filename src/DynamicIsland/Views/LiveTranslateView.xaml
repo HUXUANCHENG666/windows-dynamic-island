@@ -73,10 +73,10 @@
                 <TextBlock x:Name="TitleText" Text="实时翻译" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Border x:Name="CancelDownload" CornerRadius="12" Padding="10,4" Cursor="Hand" Visibility="Collapsed" Margin="0,0,6,0">
+                <Border x:Name="CancelDownload" CornerRadius="14" MinHeight="30" Padding="12,5" Cursor="Hand" Visibility="Collapsed" Margin="0,0,6,0">
                     <TextBlock x:Name="CancelText" Text="取消" FontSize="12" VerticalAlignment="Center"/>
                 </Border>
-                <Border x:Name="CloseTranslate" CornerRadius="12" Padding="10,4" Cursor="Hand">
+                <Border x:Name="CloseTranslate" CornerRadius="14" MinHeight="30" Padding="12,5" Cursor="Hand">
                     <TextBlock x:Name="CloseText" Text="关闭" FontSize="12" VerticalAlignment="Center"/>
                 </Border>
             </StackPanel>
@@ -111,15 +111,15 @@
         <Border x:Name="ResizeHandle"
                 Grid.Row="2"
                 Grid.RowSpan="2"
-                Width="18"
-                Height="18"
+                Width="32"
+                Height="32"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Bottom"
-                Margin="0,0,-4,-4"
+                Margin="0,0,-8,-8"
                 Background="Transparent"
                 Cursor="SizeNWSE"
                 ToolTip="拖动调整翻译窗口大小">
-            <Canvas Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False" Opacity="0.55">
+            <Canvas Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,4" IsHitTestVisible="False" Opacity="0.6">
                 <Line X1="4" Y1="11" X2="11" Y2="4" Stroke="#CCFFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <Line X1="8" Y1="11" X2="11" Y2="8" Stroke="#CCFFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
             </Canvas>

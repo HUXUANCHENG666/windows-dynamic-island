@@ -35,8 +35,12 @@ static class NativeMethods
     public const int WM_MOUSELEAVE = 0x02A3;
     public const int WM_MOUSEACTIVATE = 0x0021;
     public const int WM_LBUTTONUP = 0x0202;
+    public const int WM_RBUTTONDOWN = 0x0204;
     public const int WM_RBUTTONUP = 0x0205;
     public const int WM_CONTEXTMENU = 0x007B;
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
+    public const int VK_ESCAPE = 0x1B;
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_NULL = 0x0000;
     public const int MA_ACTIVATE = 1;
@@ -98,6 +102,12 @@ static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetMessageExtraInfo();
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetCapture(IntPtr hWnd);

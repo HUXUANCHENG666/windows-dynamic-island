@@ -19,6 +19,8 @@ public sealed class IslandDirector
     public bool LiveTranslateOpen { get; private set; }
     public bool ShelfOpen { get; private set; }
     public bool ClipboardHistoryOpen { get; private set; }
+    public bool QuickMenuOpen { get; private set; }
+    public bool TouchSession { get; private set; }
     public bool FileDragHover { get; private set; }
     public string? LastTranslation { get; private set; }
     public bool TranslationCopied { get; private set; }
@@ -39,6 +41,7 @@ public sealed class IslandDirector
     public bool LiveTranslateSession => LiveTranslateOpen && (Mode == IslandMode.LiveTranslate || _notice is not null);
     public bool ShelfSession => ShelfOpen && (Mode == IslandMode.Shelf || _notice is not null);
     public bool ClipboardHistorySession => ClipboardHistoryOpen && (Mode == IslandMode.ClipboardHistory || _notice is not null);
+    public bool QuickMenuSession => QuickMenuOpen && (Mode == IslandMode.QuickMenu || _notice is not null);
 
     /// <summary>还有一条没被关掉的译文。</summary>
     public bool HasTranslation => !string.IsNullOrWhiteSpace(LastTranslation);
@@ -78,7 +81,7 @@ public sealed class IslandDirector
     public void SetAmbient(AmbientKind ambient)
     {
         Ambient = ambient;
-        if (_notice is null && Mode != IslandMode.Camera && !LiveTranslateOpen && !ShelfOpen && !ClipboardHistoryOpen && !_translationOpen)
+        if (_notice is null && Mode != IslandMode.Camera && !LiveTranslateOpen && !ShelfOpen && !ClipboardHistoryOpen && !QuickMenuOpen && !_translationOpen)
             Mode = Map(ambient);
     }
 
@@ -87,7 +90,7 @@ public sealed class IslandDirector
         if (Occluded == occluded)
             return;
         Occluded = occluded;
-        if (!occluded || _notice is not null || Mode == IslandMode.Camera || LiveTranslateSession || FileDragHover)
+        if (!occluded || _notice is not null || Mode == IslandMode.Camera || LiveTranslateSession || FileDragHover || QuickMenuOpen)
             return;
         if (ShelfOpen) ShelfOpen = false;
         if (ClipboardHistoryOpen) ClipboardHistoryOpen = false;
@@ -96,11 +99,12 @@ public sealed class IslandDirector
             ParkTranslation();
             Mode = Map(Ambient);
         }
-        else if (Mode is IslandMode.Shelf or IslandMode.ClipboardHistory)
+        else if (Mode is IslandMode.Shelf or IslandMode.ClipboardHistory or IslandMode.QuickMenu)
         {
             Mode = Map(Ambient);
         }
 
+        TouchSession = false;
         Expanded = false;
         _expandAt = null;
         _collapseAt = null;
@@ -114,6 +118,7 @@ public sealed class IslandDirector
             LiveTranslateOpen = false;
             ShelfOpen = false;
             ClipboardHistoryOpen = false;
+            QuickMenuOpen = false;
             CameraOpen = true;
             _notice = null;
             Mode = IslandMode.Camera;
@@ -143,6 +148,7 @@ public sealed class IslandDirector
             CameraOpen = false;
             ShelfOpen = false;
             ClipboardHistoryOpen = false;
+            QuickMenuOpen = false;
             LiveTranslateOpen = true;
             _notice = null;
             Mode = IslandMode.LiveTranslate;
@@ -172,6 +178,7 @@ public sealed class IslandDirector
             CameraOpen = false;
             LiveTranslateOpen = false;
             ClipboardHistoryOpen = false;
+            QuickMenuOpen = false;
             ShelfOpen = true;
             _notice = null;
             Mode = IslandMode.Shelf;
@@ -187,8 +194,9 @@ public sealed class IslandDirector
             return;
         Mode = Map(Ambient);
         _expandAt = null;
-        if (Occluded || !PointerInside)
+        if (Occluded || !PointerInside || TouchSession)
         {
+            TouchSession = false;
             Expanded = false;
             _collapseAt = null;
         }
@@ -202,6 +210,7 @@ public sealed class IslandDirector
             CameraOpen = false;
             LiveTranslateOpen = false;
             ShelfOpen = false;
+            QuickMenuOpen = false;
             ClipboardHistoryOpen = true;
             _notice = null;
             Mode = IslandMode.ClipboardHistory;
@@ -216,11 +225,144 @@ public sealed class IslandDirector
             return;
         Mode = Map(Ambient);
         _expandAt = null;
-        if (Occluded || !PointerInside)
+        if (Occluded || !PointerInside || TouchSession)
         {
+            TouchSession = false;
             Expanded = false;
             _collapseAt = null;
         }
+    }
+
+    /// <summary>从灵动岛直接展开或收起主题同步的快捷菜单（替代任务栏小菜单）。</summary>
+    public void SetQuickMenu(bool open, bool collapse = false)
+    {
+        if (open)
+        {
+            ParkTranslation();
+            ShelfOpen = false;
+            ClipboardHistoryOpen = false;
+            QuickMenuOpen = true;
+            _notice = null;
+            Mode = IslandMode.QuickMenu;
+            Expanded = true;
+            _expandAt = null;
+            _collapseAt = null;
+            return;
+        }
+
+        QuickMenuOpen = false;
+        if (Mode != IslandMode.QuickMenu)
+            return;
+        _expandAt = null;
+        if (LiveTranslateOpen)
+        {
+            Mode = IslandMode.LiveTranslate;
+            Expanded = true;
+            _collapseAt = null;
+            return;
+        }
+        if (CameraOpen && !Occluded)
+        {
+            Mode = IslandMode.Camera;
+            Expanded = true;
+            _collapseAt = null;
+            return;
+        }
+
+        Mode = Map(Ambient);
+        if (collapse || Occluded || !PointerInside || TouchSession)
+        {
+            TouchSession = false;
+            Expanded = false;
+            _collapseAt = null;
+        }
+    }
+
+    public void ToggleQuickMenu(DateTime now, bool fromTouch = false)
+    {
+        if (QuickMenuOpen && Mode == IslandMode.QuickMenu)
+        {
+            SetQuickMenu(false, collapse: true);
+            return;
+        }
+
+        if (fromTouch)
+            TouchSession = true;
+        SetQuickMenu(true);
+    }
+
+    /// <summary>触屏轻点胶囊背景：未展开时立即展开，已展开时再点空白处收起（避免触屏虚拟光标滞留导致卡在展开态）。</summary>
+    public void Tap(DateTime now)
+    {
+        if (Occluded && !Expanded)
+        {
+            TouchSession = true;
+            SetQuickMenu(true);
+            return;
+        }
+
+        _collapseAt = null;
+        _expandAt = null;
+        _dropTranslationOnCollapse = false;
+
+        if (!Expanded)
+        {
+            TouchSession = true;
+            if (HasTranslation)
+            {
+                OpenStoredTranslation();
+                return;
+            }
+            _reopenTranslation = false;
+            Expanded = true;
+            return;
+        }
+
+        if (Mode == IslandMode.QuickMenu)
+        {
+            SetQuickMenu(false, collapse: true);
+            return;
+        }
+        if (Mode is IslandMode.Idle or IslandMode.Media or IslandMode.Timer)
+        {
+            CollapseNow(now);
+        }
+    }
+
+    /// <summary>立即收起当前展开卡片（用于触屏边缘轻扫收起、外部点击或点按关闭）。</summary>
+    public void CollapseNow(DateTime now)
+    {
+        TouchSession = false;
+        PointerInside = false;
+        _expandAt = null;
+        _collapseAt = null;
+        _selectionHold = false;
+        _dropTranslationOnCollapse = false;
+        _reopenTranslation = false;
+
+        if (QuickMenuOpen)
+        {
+            SetQuickMenu(false, collapse: true);
+            return;
+        }
+        if (ShelfOpen)
+        {
+            ShelfOpen = false;
+            FileDragHover = false;
+        }
+        if (ClipboardHistoryOpen)
+            ClipboardHistoryOpen = false;
+        if (IsShowingTranslation)
+        {
+            CollapseKeepingTranslation(now);
+            return;
+        }
+        if (CameraSession || LiveTranslateSession)
+            return;
+
+        _notice = null;
+        Mode = Map(Ambient);
+        Expanded = false;
     }
 
     public void SetFileDragHover(bool hovering, DateTime now)
@@ -314,6 +456,7 @@ public sealed class IslandDirector
 
     public void PointerEntered(DateTime now)
     {
+        TouchSession = false;
         PointerInside = true;
         _dropTranslationOnCollapse = false;
         if (Occluded && !Expanded)
@@ -350,6 +493,12 @@ public sealed class IslandDirector
         {
             _dropTranslationOnCollapse = true;
             _collapseAt = now + LeaveDelay();
+            return;
+        }
+
+        if (QuickMenuOpen)
+        {
+            _collapseAt = null;
             return;
         }
 
@@ -458,7 +607,7 @@ public sealed class IslandDirector
         if (_notice is not null && now >= _noticeUntil)
             EndNotice(now);
 
-        if (CameraSession || LiveTranslateSession || ShelfSession || FileDragHover || TranslationGesture.ShouldHoldAgainstPointerLeave(
+        if (CameraSession || LiveTranslateSession || ShelfSession || QuickMenuSession || FileDragHover || TranslationGesture.ShouldHoldAgainstPointerLeave(
                 IsShowingTranslation, TranslationCopied, _selectionHold))
             _collapseAt = null;
 
@@ -482,12 +631,14 @@ public sealed class IslandDirector
                 EndNotice(now);
                 return;
             }
-            else if (Mode is IslandMode.Translate or IslandMode.ClipboardHistory)
+            else if (Mode is IslandMode.Translate or IslandMode.ClipboardHistory or IslandMode.QuickMenu)
             {
                 ClipboardHistoryOpen = false;
+                QuickMenuOpen = false;
                 Mode = Map(Ambient);
             }
 
+            TouchSession = false;
             Expanded = false;
             PromoteQueue(now);
         }
@@ -535,6 +686,16 @@ public sealed class IslandDirector
         {
             _resumeTranslation = false;
             Mode = IslandMode.LiveTranslate;
+            Expanded = true;
+            _expandAt = null;
+            _collapseAt = null;
+            return;
+        }
+
+        if (QuickMenuOpen)
+        {
+            _resumeTranslation = false;
+            Mode = IslandMode.QuickMenu;
             Expanded = true;
             _expandAt = null;
             _collapseAt = null;

@@ -21,8 +21,8 @@ public static class IslandMetrics
     public const double IdleCompactStatsW = 220;
     public const double IdleCompactBothW = 258;
 
-    public const double IdleExpandedW = 456;
-    public const double IdleExpandedH = 186;
+    public const double IdleExpandedW = 468;
+    public const double IdleExpandedH = 198;
 
     public const double MediaCompactW = 188;
     public const double MediaCompactH = 44;
@@ -60,13 +60,16 @@ public static class IslandMetrics
     public const double ClipboardHistoryW = 440;
     public const double ClipboardHistoryH = 258;
 
+    public const double QuickMenuW = 352;
+    public const double QuickMenuH = 304;
+
     public const double VerticalWindowWidth = 420;
     public const double VerticalWindowHeight = 600;
 
     public const double VIdleCompactW = 37;
     public const double VIdleCompactH = 130;
-    public const double VIdleExpandedW = 210;
-    public const double VIdleExpandedH = 292;
+    public const double VIdleExpandedW = 222;
+    public const double VIdleExpandedH = 312;
 
     public const double VMediaCompactW = 56;
     public const double VMediaCompactH = 188;
@@ -101,6 +104,9 @@ public static class IslandMetrics
 
     public const double VClipboardHistoryW = 248;
     public const double VClipboardHistoryH = 408;
+
+    public const double VQuickMenuW = 250;
+    public const double VQuickMenuH = 412;
 
     public static readonly IslandFrame StealthDot = new(12, 12, 6, 2);
 
@@ -181,6 +187,7 @@ public static class IslandMetrics
             42, 4.1),
         IslandMode.Shelf => Card(ShelfW, ShelfH, 42, 4.1),
         IslandMode.ClipboardHistory => Card(ClipboardHistoryW, ClipboardHistoryH, 42, 4.1),
+        IslandMode.QuickMenu => Card(QuickMenuW, QuickMenuH, 38, 4.2),
         _ => Pill(IdleCompactW, IdleCompactH)
     };
 
@@ -214,6 +221,7 @@ public static class IslandMetrics
             40, 4.1),
         IslandMode.Shelf => Card(VShelfW, VShelfH, 40, 4.1),
         IslandMode.ClipboardHistory => Card(VClipboardHistoryW, VClipboardHistoryH, 40, 4.1),
+        IslandMode.QuickMenu => Card(VQuickMenuW, VQuickMenuH, 38, 4.2),
         _ => Pill(VIdleCompactW, VIdleCompactH)
     };
 

@@ -9,6 +9,7 @@ internal interface IIslandShellActions
 {
     AppSettings Settings { get; }
     void TrayClick();
+    void OpenQuickMenu();
     void ToggleStealth();
     void SelectMonitor(string? deviceName);
     void OpenSettings();

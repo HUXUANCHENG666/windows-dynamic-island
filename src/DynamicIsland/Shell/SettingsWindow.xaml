@@ -5,7 +5,8 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="False" Topmost="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="13" Foreground="#E8EBEF"
-        UseLayoutRounding="True" PreviewKeyDown="Window_KeyDown">
+        UseLayoutRounding="True" PreviewKeyDown="Window_KeyDown"
+        Stylus.IsPressAndHoldEnabled="False" Stylus.IsFlicksEnabled="False">
     <Window.Resources>
         <SolidColorBrush x:Key="Muted" Color="#939EAD"/>
         <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
@@ -153,7 +154,7 @@
                     <Grid Margin="22,22,14,12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <StackPanel Margin="0,0,0,18"><TextBlock x:Name="PageTitle" FontSize="23" FontWeight="SemiBold"/><TextBlock x:Name="PageDescription" Style="{StaticResource Hint}"/></StackPanel>
-                        <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,12" CanContentScroll="False" KeyboardNavigation.TabNavigation="Continue">
+                        <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly" Padding="0,0,8,12" CanContentScroll="False" KeyboardNavigation.TabNavigation="Continue">
                             <Grid>
                                 <StackPanel x:Name="AppearancePage">
                                     <TextBlock Text="皮肤" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>

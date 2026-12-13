@@ -38,6 +38,10 @@ internal sealed class IslandDragThrowCoordinator
     double _glideToY;
     double _glideElapsed;
     bool _eatClick;
+    PointerKind _dragPointerKind = PointerKind.Mouse;
+    bool _longPressEligible;
+    bool _touchSwipeMode;
+    TouchSwipeAction _pendingSwipe;
     NativeMethods.POINT _pressCursor;
     int _pressX;
     int _pressY;
@@ -171,7 +175,7 @@ internal sealed class IslandDragThrowCoordinator
         }
     }
 
-    public void ArmDrag()
+    public void ArmDrag(PointerKind pointerKind = PointerKind.Mouse, bool allowLongPress = true)
     {
         if (!NativeMethods.GetCursorPos(out var point))
             return;
@@ -187,6 +191,12 @@ internal sealed class IslandDragThrowCoordinator
 
         _dragArmed = true;
         _dragging = false;
+        _dragPointerKind = pointerKind;
+        _longPressEligible = allowLongPress;
+        _pendingSwipe = TouchSwipeAction.None;
+        _touchSwipeMode = pointerKind == PointerKind.Touch
+            && _director.Expanded
+            && _director.Mode is not (IslandMode.Camera or IslandMode.LiveTranslate);
         _pressCursor = point;
         _pressX = rect.Left;
         _pressY = rect.Top;
@@ -198,14 +208,75 @@ internal sealed class IslandDragThrowCoordinator
         _window.SyncLoops();
     }
 
+    public void CancelArm()
+    {
+        if (!_dragArmed || _dragging)
+            return;
+        _dragArmed = false;
+        _longPressEligible = false;
+        _touchSwipeMode = false;
+        _pendingSwipe = TouchSwipeAction.None;
+        NativeMethods.ReleaseCapture();
+        _window.SyncLoops();
+    }
+
+    public bool CheckLongPress(Action onLongPress)
+    {
+        if (!_dragArmed || _dragging || !_longPressEligible || _pendingSwipe != TouchSwipeAction.None)
+            return false;
+        if (_dragClock.Elapsed < TouchPolicy.LongPressDuration)
+            return false;
+        if (NativeMethods.GetCursorPos(out var point))
+        {
+            double dpi = Math.Max(0.5, _window.CurrentDpi());
+            double threshold = TouchPolicy.DragThresholdPixels(_dragPointerKind, dpi);
+            int dx = point.X - _pressCursor.X;
+            int dy = point.Y - _pressCursor.Y;
+            if (dx * dx + dy * dy >= threshold * threshold)
+                return false;
+        }
+
+        _dragArmed = false;
+        _dragging = false;
+        _longPressEligible = false;
+        _touchSwipeMode = false;
+        _eatClick = true;
+        NativeMethods.ReleaseCapture();
+        onLongPress();
+        _window.SyncLoops();
+        return true;
+    }
+
     public void MoveWhileDragging()
     {
         if (!_dragArmed || !NativeMethods.GetCursorPos(out var point))
             return;
         int dx = point.X - _pressCursor.X;
         int dy = point.Y - _pressCursor.Y;
-        if (!_dragging && dx * dx + dy * dy < 36)
-            return;
+        double dpi = Math.Max(0.5, _window.CurrentDpi());
+        double threshold = TouchPolicy.DragThresholdPixels(_dragPointerKind, dpi);
+        if (!_dragging)
+        {
+            if (_touchSwipeMode)
+            {
+                double dxDip = dx / dpi;
+                double dyDip = dy / dpi;
+                var swipe = TouchPolicy.ClassifyExpandedSwipe(Anchor, _director.Mode, dxDip, dyDip, _dragClock.Elapsed.TotalSeconds);
+                if (swipe != TouchSwipeAction.None)
+                {
+                    _pendingSwipe = swipe;
+                    _longPressEligible = false;
+                    return;
+                }
+                if (_pendingSwipe != TouchSwipeAction.None)
+                    return;
+                if (_dragClock.Elapsed.TotalSeconds < 0.36 && IsPotentialSwipeDirection(dxDip, dyDip))
+                    return;
+            }
+            if (dx * dx + dy * dy < threshold * threshold)
+                return;
+            _longPressEligible = false;
+        }
         _dragging = true;
         var hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero)
@@ -215,12 +286,41 @@ internal sealed class IslandDragThrowCoordinator
         TrackDrag(point);
     }
 
-    public void FinishDrag(Action onPillClick)
+    bool IsPotentialSwipeDirection(double dxDip, double dyDip)
+    {
+        double distSq = dxDip * dxDip + dyDip * dyDip;
+        if (distSq > 72 * 72)
+            return false;
+        bool towardEdge = Anchor switch
+        {
+            DockAnchor.TopLeft or DockAnchor.TopCenter or DockAnchor.TopRight => dyDip < -6 && Math.Abs(dyDip) > Math.Abs(dxDip),
+            DockAnchor.BottomLeft or DockAnchor.BottomCenter or DockAnchor.BottomRight => dyDip > 6 && Math.Abs(dyDip) > Math.Abs(dxDip),
+            DockAnchor.LeftCenter => dxDip < -6 && Math.Abs(dxDip) > Math.Abs(dyDip),
+            DockAnchor.RightCenter => dxDip > 6 && Math.Abs(dxDip) > Math.Abs(dyDip),
+            _ => false
+        };
+        if (towardEdge)
+            return true;
+        return _director.Mode == IslandMode.Media && Math.Abs(dxDip) > 8 && Math.Abs(dxDip) > Math.Abs(dyDip) * 1.4;
+    }
+
+    public void FinishDrag(Action onPillClick, Action<TouchSwipeAction>? onTouchSwipe = null)
     {
         bool dragged = _dragging;
+        var swipe = _pendingSwipe;
         _dragArmed = false;
         _dragging = false;
+        _longPressEligible = false;
+        _touchSwipeMode = false;
+        _pendingSwipe = TouchSwipeAction.None;
         NativeMethods.ReleaseCapture();
+        if (swipe != TouchSwipeAction.None)
+        {
+            _eatClick = true;
+            _window.SyncLoops();
+            onTouchSwipe?.Invoke(swipe);
+            return;
+        }
         if (!dragged)
         {
             _window.SyncLoops();

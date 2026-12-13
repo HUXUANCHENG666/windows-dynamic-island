@@ -1,0 +1,125 @@
+<UserControl x:Class="DynamicIsland.Views.QuickMenuView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             Stylus.IsPressAndHoldEnabled="False"
+             Stylus.IsFlicksEnabled="False">
+    <Grid Margin="14,12,14,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Margin="2,0,0,10">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Ellipse x:Name="MenuDot" Width="8" Height="8" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TitleText" Text="快捷菜单" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <Border x:Name="CloseButton" Width="34" Height="34" CornerRadius="17" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="收起菜单">
+                <TextBlock x:Name="CloseText" Text="×" FontSize="17" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+            </Border>
+        </Grid>
+
+        <ScrollViewer x:Name="MenuScroll"
+                      Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      PanningMode="VerticalOnly"
+                      Focusable="False"
+                      CanContentScroll="False">
+            <StackPanel>
+                <Border x:Name="SkinSegmentHost" CornerRadius="14" Padding="3" Margin="0,0,0,10">
+                    <UniformGrid Columns="3">
+                        <Border x:Name="SkinDefaultBtn" Height="36" CornerRadius="11" Margin="1">
+                            <TextBlock x:Name="SkinDefaultText" Text="经典" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="SkinAcrylicBtn" Height="36" CornerRadius="11" Margin="1">
+                            <TextBlock x:Name="SkinAcrylicText" Text="磨砂" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="SkinGlassBtn" Height="36" CornerRadius="11" Margin="1">
+                            <TextBlock x:Name="SkinGlassText" Text="液态" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </UniformGrid>
+                </Border>
+
+                <UniformGrid x:Name="TileGrid" Columns="2" Margin="0,0,0,8">
+                    <Border x:Name="StealthTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="0,0,4,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="StealthDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="StealthLabel" Text="隐身模式" FontSize="12.5" FontWeight="Medium"/>
+                                <TextBlock x:Name="StealthState" Text="已关闭" FontSize="10.5"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="StartupTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="4,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="StartupDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="StartupLabel" Text="开机启动" FontSize="12.5" FontWeight="Medium"/>
+                                <TextBlock x:Name="StartupState" Text="已关闭" FontSize="10.5"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="ShelfTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="0,0,4,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="ShelfDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="ShelfLabel" Text="文件暂存" FontSize="12.5" FontWeight="Medium"/>
+                                <TextBlock x:Name="ShelfState" Text="拖入暂存" FontSize="10.5"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="ClipboardTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="4,0,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="ClipboardDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="ClipboardLabel" Text="剪贴板" FontSize="12.5" FontWeight="Medium"/>
+                                <TextBlock x:Name="ClipboardState" Text="暂无记录" FontSize="10.5"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </UniformGrid>
+
+                <StackPanel x:Name="MonitorSection" Visibility="Collapsed" Margin="0,2,0,6">
+                    <TextBlock x:Name="MonitorHeader" Text="显示屏幕" FontSize="11" Margin="4,0,0,5"/>
+                    <WrapPanel x:Name="MonitorList" Orientation="Horizontal"/>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="SettingsBtn" Grid.Column="0" Height="42" CornerRadius="14">
+                <TextBlock x:Name="SettingsText" Text="打开设置" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <Border x:Name="ExitBtn" Grid.Column="2" Height="42" CornerRadius="14">
+                <TextBlock x:Name="ExitText" Text="退出" FontSize="13" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

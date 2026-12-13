@@ -43,11 +43,13 @@ public partial class IslandWindow : Window, IIslandShellActions
     bool _clipboardHooked;
     double _resizeBaseW;
     double _resizeBaseH;
+    long _quickMenuOpenedTick;
     int _frameCount;
     double _frameWindow;
     TimeSpan _lastRender;
 
     public AppSettings Settings => _services.Settings;
+    internal PointerKind LastPointerKind { get; private set; } = PointerKind.Mouse;
     public string? ForeignProcess => _visibility.ForeignProcess;
     public bool CameraIsOpen => _features.CameraIsOpen;
     public bool LiveTranslateIsOpen => _translation.IsLiveTranslateOpen;
@@ -179,6 +181,8 @@ public partial class IslandWindow : Window, IIslandShellActions
     }
 
     public void TrayClick() { _director.TrayClick(DateTime.UtcNow); Nudge(); }
+    public void OpenQuickMenu() => _features.OpenQuickMenu(fromTouch: false);
+    internal void MarkQuickMenuOpened() => _quickMenuOpenedTick = Environment.TickCount64;
     public void ShowToast(string title, string body, TimeSpan? hold = null) => _features.ShowToast(title, body, hold);
     public void ToggleNotificationCenter() => _features.ToggleNotificationCenter();
     public void OpenStopwatch() => _features.OpenStopwatch();
@@ -354,6 +358,7 @@ public partial class IslandWindow : Window, IIslandShellActions
         LiveTranslateNotice.SetVertical(vertical);
         ShelfCard.SetVertical(vertical);
         ClipboardCard.SetVertical(vertical);
+        QuickMenuCard.SetVertical(vertical);
     }
 
     internal void Nudge()
@@ -399,7 +404,8 @@ public partial class IslandWindow : Window, IIslandShellActions
             });
         }
 
-        bool slow = _director.HasScheduledWork || _features.IsTimerRunning || waveform || clock || _director.Mode == IslandMode.Timer || glass;
+        bool slow = _director.HasScheduledWork || _director.QuickMenuOpen || _director.TouchSession || _drag.IsDragArmed
+            || _features.IsTimerRunning || waveform || clock || _director.Mode == IslandMode.Timer || glass;
         if ((slow || animate) && !_slowLive)
         {
             _slowLive = true;
@@ -522,6 +528,7 @@ public partial class IslandWindow : Window, IIslandShellActions
         bool moving = _drag.IsMoving;
         _glass.ApplyMotionEffects(moving);
         _drag.StepMotion(dt);
+        _drag.CheckLongPress(() => _features.OpenQuickMenu(fromTouch: LastPointerKind == PointerKind.Touch));
 
         CheckPointer();
         var now = DateTime.UtcNow;
@@ -551,6 +558,32 @@ public partial class IslandWindow : Window, IIslandShellActions
     {
         if (_drag.IsDragging || _drag.IsDragArmed || _director.SelectionHold || TranslateNotice.IsResultMenuOpen)
             return;
+
+        if (_director.QuickMenuOpen)
+        {
+            long openAge = Environment.TickCount64 - _quickMenuOpenedTick;
+            if (openAge >= 260)
+            {
+                bool escDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_ESCAPE) & 0x8000) != 0;
+                bool mouseDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0
+                    || (NativeMethods.GetAsyncKeyState(NativeMethods.VK_RBUTTON) & 0x8000) != 0;
+                if (escDown || (mouseDown && !CursorOnPill()))
+                {
+                    _director.SetQuickMenu(false, collapse: true);
+                    Nudge();
+                    return;
+                }
+            }
+        }
+
+        if (_director.TouchSession && _director.Expanded && !_director.CameraSession && !_director.LiveTranslateSession
+            && !_director.ShelfSession && !_director.QuickMenuOpen && !CursorOnPill())
+        {
+            _director.CollapseNow(DateTime.UtcNow);
+            Nudge();
+            return;
+        }
+
         if (!_director.PointerInside || !NativeMethods.GetCursorPos(out var point))
             return;
         try
@@ -574,18 +607,48 @@ public partial class IslandWindow : Window, IIslandShellActions
                 handled = true;
                 break;
             case NativeMethods.WM_LBUTTONDOWN:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
                 var press = _translation.HitTranslation();
                 bool blockDrag = HitInteractiveCardControl();
                 if (press == TranslationHit.ResultText || _translation.HitCaptionScroll())
                     _director.SetTranslationSelection(true);
                 if (!blockDrag && TranslationGesture.ShouldArmDrag(press, _director.SelectionHold))
-                    _drag.ArmDrag();
+                {
+                    bool allowLongPress = _director.Mode != IslandMode.QuickMenu
+                        && !_director.LiveTranslateOpen
+                        && !_director.CameraOpen;
+                    _drag.ArmDrag(LastPointerKind, allowLongPress);
+                }
+                break;
+            case NativeMethods.WM_RBUTTONDOWN:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
+                if (CursorOnPill() && _translation.HitTranslation() != TranslationHit.ResultText)
+                {
+                    _drag.CancelArm();
+                    handled = true;
+                }
+                break;
+            case NativeMethods.WM_RBUTTONUP:
+            case NativeMethods.WM_CONTEXTMENU:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
+                if (CursorOnPill() && _translation.HitTranslation() != TranslationHit.ResultText)
+                {
+                    _drag.CancelArm();
+                    if (msg == NativeMethods.WM_RBUTTONUP)
+                        _features.ToggleQuickMenu(fromTouch: LastPointerKind == PointerKind.Touch);
+                    handled = true;
+                }
                 break;
             case NativeMethods.WM_MOUSEWHEEL:
                 int wheelDelta = NativeMethods.SignedHigh(wParam);
                 if (_translation.HitCaptionScroll())
                 {
                     LiveTranslateNotice.TryWheel(wheelDelta);
+                    handled = true;
+                }
+                else if (_director.Mode == IslandMode.QuickMenu && NativeMethods.GetCursorPos(out var qp) && QuickMenuCard.IsInteractiveHit(new Point(qp.X, qp.Y)))
+                {
+                    QuickMenuCard.TryWheel(wheelDelta);
                     handled = true;
                 }
                 else if (_director.Mode == IslandMode.Shelf && NativeMethods.GetCursorPos(out var sp) && ShelfCard.IsInteractiveHit(new Point(sp.X, sp.Y)))
@@ -610,17 +673,31 @@ public partial class IslandWindow : Window, IIslandShellActions
                 }
                 break;
             case NativeMethods.WM_LBUTTONUP:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
                 bool selecting = _director.SelectionHold;
                 if (selecting)
                     _director.SetTranslationSelection(false);
-                _drag.FinishDrag(() =>
-                {
-                    if (!_features.TryOpenActiveToast())
+                bool isTouchUp = LastPointerKind == PointerKind.Touch;
+                _drag.FinishDrag(
+                    () =>
                     {
-                        _director.Click(DateTime.UtcNow);
+                        if (!_features.TryOpenActiveToast())
+                        {
+                            if (isTouchUp)
+                                _director.Tap(DateTime.UtcNow);
+                            else
+                                _director.Click(DateTime.UtcNow);
+                            Nudge();
+                        }
+                    },
+                    swipe =>
+                    {
+                        if (swipe == TouchSwipeAction.Collapse)
+                            _director.CollapseNow(DateTime.UtcNow);
+                        else
+                            _features.HandleMediaSwipe(swipe);
                         Nudge();
-                    }
-                });
+                    });
                 if (selecting && CursorOutsidePill())
                 {
                     _director.PointerExited(DateTime.UtcNow);
@@ -653,6 +730,7 @@ public partial class IslandWindow : Window, IIslandShellActions
                 }
                 catch { return (IntPtr)NativeMethods.HTCLIENT; }
             case NativeMethods.WM_MOUSEMOVE:
+                LastPointerKind = TouchPolicy.ClassifyExtraInfo(NativeMethods.GetMessageExtraInfo().ToInt64());
                 if (!_trackingLeave)
                 {
                     var track = new NativeMethods.TRACKMOUSEEVENT
@@ -664,10 +742,13 @@ public partial class IslandWindow : Window, IIslandShellActions
                     NativeMethods.TrackMouseEvent(ref track);
                     _trackingLeave = true;
                 }
-                if (CursorOnPill())
-                    _director.PointerEntered(DateTime.UtcNow);
-                else if (!_drag.IsDragging && !_drag.IsDragArmed && !_director.SelectionHold && !TranslateNotice.IsResultMenuOpen)
-                    _director.PointerExited(DateTime.UtcNow);
+                if (LastPointerKind != PointerKind.Touch)
+                {
+                    if (CursorOnPill())
+                        _director.PointerEntered(DateTime.UtcNow);
+                    else if (!_drag.IsDragging && !_drag.IsDragArmed && !_director.SelectionHold && !TranslateNotice.IsResultMenuOpen)
+                        _director.PointerExited(DateTime.UtcNow);
+                }
                 _drag.MoveWhileDragging();
                 EnsureLoopsSynced();
                 break;
@@ -703,7 +784,15 @@ public partial class IslandWindow : Window, IIslandShellActions
         if (!NativeMethods.GetCursorPos(out var point))
             return false;
         var screenPt = new Point(point.X, point.Y);
-        if (_director.Mode == IslandMode.Media && _director.Expanded && ExpandedMedia.IsTrackHit(screenPt))
+        if (_director.Mode == IslandMode.Idle && _director.Expanded && ExpandedIdle.IsInteractiveHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.Media && _director.Expanded && ExpandedMedia.IsInteractiveHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.Timer && _director.Expanded && ExpandedTimer.IsInteractiveHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.LiveTranslate && LiveTranslateNotice.IsInteractiveHit(screenPt))
+            return true;
+        if (_director.Mode == IslandMode.QuickMenu && QuickMenuCard.IsInteractiveHit(screenPt))
             return true;
         if (_director.Mode == IslandMode.Shelf && ShelfCard.IsInteractiveHit(screenPt))
             return true;

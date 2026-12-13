@@ -124,6 +124,32 @@ internal sealed class IslandFeatureCoordinator
         _window.ExpandedIdle.LiveTranslateRequested += (_, _) => _window.ToggleLiveTranslate();
         _window.ExpandedIdle.ShelfRequested += (_, _) => OpenShelf();
         _window.ExpandedIdle.ClipboardHistoryRequested += (_, _) => OpenClipboardHistory();
+        _window.ExpandedIdle.MenuRequested += (_, _) => OpenQuickMenu(fromTouch: _window.LastPointerKind == PointerKind.Touch);
+
+        _window.QuickMenuCard.CloseRequested += (_, _) => { _director.SetQuickMenu(false, collapse: true); _window.Nudge(); };
+        _window.QuickMenuCard.SkinSelected += (_, skin) => { _window.SetIslandSkin(skin); RefreshQuickMenuUi(); };
+        _window.QuickMenuCard.StealthToggled += (_, _) => { _window.ToggleStealth(); RefreshQuickMenuUi(); };
+        _window.QuickMenuCard.StartupToggled += (_, _) =>
+        {
+            try { StartupRegistration.SetEnabled(!StartupRegistration.IsEnabled()); }
+            catch (Exception ex) { Log.Error("startup", ex); }
+            RefreshQuickMenuUi();
+        };
+        _window.QuickMenuCard.ShelfRequested += (_, _) => OpenShelf();
+        _window.QuickMenuCard.ClipboardRequested += (_, _) => OpenClipboardHistory();
+        _window.QuickMenuCard.MonitorSelected += (_, device) =>
+        {
+            _window.SelectMonitor(device);
+            _director.SetQuickMenu(false, collapse: true);
+            _window.Nudge();
+        };
+        _window.QuickMenuCard.SettingsRequested += (_, _) =>
+        {
+            _director.SetQuickMenu(false, collapse: true);
+            _window.Nudge();
+            _window.OpenSettings();
+        };
+        _window.QuickMenuCard.ExitRequested += (_, _) => _window.ExitApp();
 
         _window.ShelfCard.CloseRequested += (_, _) => { _director.SetShelf(false); _window.Nudge(); };
         _window.ShelfCard.ClearRequested += (_, _) => { _shelf.Clear(); RefreshShelfUi(); };
@@ -348,6 +374,51 @@ internal sealed class IslandFeatureCoordinator
         RefreshClipboardUi();
         _director.SetClipboardHistory(true);
         _window.Nudge();
+    }
+
+    public void OpenQuickMenu(bool fromTouch = false)
+    {
+        RefreshQuickMenuUi();
+        if (fromTouch)
+            _director.ToggleQuickMenu(DateTime.UtcNow, fromTouch: true);
+        else
+            _director.SetQuickMenu(true);
+        _window.MarkQuickMenuOpened();
+        _window.Nudge();
+    }
+
+    public void ToggleQuickMenu(bool fromTouch = false)
+    {
+        if (!_director.QuickMenuOpen)
+        {
+            RefreshQuickMenuUi();
+            _window.MarkQuickMenuOpened();
+        }
+        _director.ToggleQuickMenu(DateTime.UtcNow, fromTouch);
+        _window.Nudge();
+    }
+
+    public void RefreshQuickMenuUi()
+    {
+        var skin = AppearancePolicy.ParseSkin(_services.Settings.IslandSkin);
+        bool startup = false;
+        try { startup = StartupRegistration.IsEnabled(); } catch { }
+        _window.QuickMenuCard.RefreshState(
+            skin,
+            _services.Settings.Stealth,
+            startup,
+            _shelf.Count,
+            _clipboardHistory.Count,
+            MonitorEnumerator.Enumerate(),
+            _services.Settings.MonitorDeviceName);
+    }
+
+    public void HandleMediaSwipe(TouchSwipeAction action)
+    {
+        if (action == TouchSwipeAction.MediaNext)
+            _ = _services.Media.NextAsync();
+        else if (action == TouchSwipeAction.MediaPrevious)
+            _ = _services.Media.PreviousAsync();
     }
 
     public void OnFileDragHover(bool hovering)

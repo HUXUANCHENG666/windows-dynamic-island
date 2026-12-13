@@ -161,6 +161,7 @@ sealed class IslandAnimator
         PlaceFill(window.LiveTranslateNotice, Presence(IslandMode.LiveTranslate) * expandFade, openShift, allowBlur, snapW, snapH);
         PlaceFill(window.ShelfCard, Presence(IslandMode.Shelf) * expandFade, openShift, allowBlur, snapW, snapH);
         PlaceFill(window.ClipboardCard, Presence(IslandMode.ClipboardHistory) * expandFade, openShift, allowBlur, snapW, snapH);
+        PlaceFill(window.QuickMenuCard, Presence(IslandMode.QuickMenu) * expandFade, openShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactIdle, Presence(IslandMode.Idle) * collapseFade * (IdleStyle == IdleCapsuleStyle.Minimal ? 0 : 1), shutShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactMedia, Presence(IslandMode.Media) * collapseFade, shutShift, allowBlur, snapW, snapH);
         PlaceStretch(window.CompactTimer, Presence(IslandMode.Timer) * collapseFade, shutShift, allowBlur, snapW, snapH);

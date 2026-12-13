@@ -112,6 +112,27 @@ public partial class LiveTranslateView : UserControl
             ShowCaptions(items);
     }
 
+    public bool IsInteractiveHit(Point screenPoint)
+    {
+        if (!IsVisible)
+            return false;
+        return Hit(ResizeHandle, screenPoint)
+            || Hit(Buttons, screenPoint)
+            || Hit(CaptionScroll, screenPoint);
+    }
+
+    static bool Hit(FrameworkElement el, Point screenPoint)
+    {
+        if (!el.IsVisible || el.ActualWidth < 1 || el.ActualHeight < 1)
+            return false;
+        try
+        {
+            var local = el.PointFromScreen(screenPoint);
+            return local.X >= 0 && local.Y >= 0 && local.X <= el.ActualWidth && local.Y <= el.ActualHeight;
+        }
+        catch { return false; }
+    }
+
     public void ShowStatus(string message, bool working, double? progress, bool canCancel)
     {
         Ui.Text(Status, message);

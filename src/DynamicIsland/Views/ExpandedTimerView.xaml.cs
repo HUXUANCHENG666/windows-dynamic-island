@@ -131,4 +131,23 @@ public partial class ExpandedTimerView : UserControl
         if (border.Child is TextBlock text)
             text.Foreground = Theme.Title;
     }
+
+    public bool IsInteractiveHit(Point screenPoint)
+    {
+        if (!IsVisible)
+            return false;
+        return Hit(Controls, screenPoint) || Hit(Modes, screenPoint);
+    }
+
+    static bool Hit(FrameworkElement el, Point screenPoint)
+    {
+        if (!el.IsVisible || el.ActualWidth < 1 || el.ActualHeight < 1)
+            return false;
+        try
+        {
+            var local = el.PointFromScreen(screenPoint);
+            return local.X >= 0 && local.Y >= 0 && local.X <= el.ActualWidth && local.Y <= el.ActualHeight;
+        }
+        catch { return false; }
+    }
 }

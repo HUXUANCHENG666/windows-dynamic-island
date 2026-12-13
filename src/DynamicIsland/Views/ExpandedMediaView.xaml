@@ -19,15 +19,15 @@
                     <Path x:Name="NotePath"/>
                 </Viewbox>
                 <Grid x:Name="Switcher" Visibility="Collapsed">
-                    <Border x:Name="PrevSession" Width="22" Height="22" CornerRadius="11"
-                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0">
-                        <Path x:Name="PrevSessionIcon" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" Width="10" Height="10" Stretch="Uniform"/>
+                    <Border x:Name="PrevSession" Width="28" Height="28" CornerRadius="14"
+                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0">
+                        <Path x:Name="PrevSessionIcon" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Width="11" Height="11" Stretch="Uniform"/>
                     </Border>
-                    <Border x:Name="NextSession" Width="22" Height="22" CornerRadius="11"
-                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0">
-                        <Path x:Name="NextSessionIcon" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" Width="10" Height="10" Stretch="Uniform"/>
+                    <Border x:Name="NextSession" Width="28" Height="28" CornerRadius="14"
+                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0">
+                        <Path x:Name="NextSessionIcon" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Width="11" Height="11" Stretch="Uniform"/>
                     </Border>
                     <Border x:Name="SessionBadge" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,6"
                             CornerRadius="8" Padding="6,1" IsHitTestVisible="False">
@@ -44,7 +44,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock x:Name="Title" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="Artist" Grid.Row="1" FontSize="13" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                <Grid x:Name="ProgressRow" Grid.Row="3" Height="16">
+                <Grid x:Name="ProgressRow" Grid.Row="3" Height="26">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="38"/>
                         <ColumnDefinition Width="*"/>
@@ -52,9 +52,10 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="Elapsed" FontSize="11" VerticalAlignment="Center"
                                Typography.NumeralAlignment="Tabular"/>
-                    <Grid x:Name="Track" Grid.Column="1" Height="16" Margin="6,0" VerticalAlignment="Center" Background="Transparent" Cursor="Hand" ToolTip="点击或拖动跳转进度">
-                        <Border x:Name="TrackBack" Height="4" CornerRadius="2" VerticalAlignment="Center"/>
-                        <Border x:Name="Progress" Height="4" HorizontalAlignment="Left" Width="0" CornerRadius="2" VerticalAlignment="Center"/>
+                    <Grid x:Name="Track" Grid.Column="1" Height="26" Margin="6,0" VerticalAlignment="Center" Background="Transparent" Cursor="Hand" ToolTip="点击或拖动跳转进度">
+                        <Border x:Name="TrackBack" Height="5" CornerRadius="2.5" VerticalAlignment="Center"/>
+                        <Border x:Name="Progress" Height="5" HorizontalAlignment="Left" Width="0" CornerRadius="2.5" VerticalAlignment="Center"/>
+                        <Ellipse x:Name="SeekThumb" Width="11" Height="11" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
                     </Grid>
                     <TextBlock x:Name="Duration" Grid.Column="2" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
                                Typography.NumeralAlignment="Tabular"/>
@@ -62,18 +63,18 @@
             </Grid>
         </Grid>
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-            <Border x:Name="Previous" Width="36" Height="36" CornerRadius="18">
-                <Viewbox Width="15" Height="15">
+            <Border x:Name="Previous" Width="42" Height="42" CornerRadius="21">
+                <Viewbox Width="16" Height="16">
                     <Path x:Name="PreviousIcon"/>
                 </Viewbox>
             </Border>
-            <Border x:Name="Play" Width="46" Height="46" CornerRadius="23" Margin="26,0">
-                <Viewbox Width="16" Height="16">
+            <Border x:Name="Play" Width="50" Height="50" CornerRadius="25" Margin="22,0">
+                <Viewbox Width="17" Height="17">
                     <Path x:Name="PlayIcon"/>
                 </Viewbox>
             </Border>
-            <Border x:Name="Next" Width="36" Height="36" CornerRadius="18">
-                <Viewbox Width="15" Height="15">
+            <Border x:Name="Next" Width="42" Height="42" CornerRadius="21">
+                <Viewbox Width="16" Height="16">
                     <Path x:Name="NextIcon"/>
                 </Viewbox>
             </Border>

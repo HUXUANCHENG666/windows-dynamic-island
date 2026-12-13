@@ -158,6 +158,8 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         _window.ExpandedMedia.ApplySkin(skin);
         _window.ExpandedTimer.ApplySkin(skin);
         _window.TranslateNotice.ApplySkin(skin);
+        _window.ExpandedIdle.ApplySkin(skin);
+        _window.QuickMenuCard.ApplySkin(skin);
         if (!AppearancePolicy.IsTranslucent(skin))
         {
             _window.Pill.Effect = _pillShadow;
@@ -209,9 +211,9 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
         dt = Math.Clamp(dt, 0.001, 0.1);
         _glowPhase += dt;
 
-        // 1. 紧凑态微距磁吸：鼠标靠近胶囊时轻微朝光标偏移（±3 DIP），展开或移开平滑回中。
+        // 1. 紧凑态微距磁吸：仅鼠标靠近胶囊时轻微朝光标偏移（±3 DIP）；触屏不偏移防止追着手指跑。
         double targetMx = 0, targetMy = 0;
-        if (!moving && !_director.Expanded && !_director.ShowAsDot && _director.PointerInside
+        if (!moving && _window.LastPointerKind != PointerKind.Touch && !_director.Expanded && !_director.ShowAsDot && _director.PointerInside
             && NativeMethods.GetCursorPos(out var cursor))
         {
             try

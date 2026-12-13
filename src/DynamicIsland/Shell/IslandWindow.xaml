@@ -17,6 +17,9 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Grayscale"
+        Stylus.IsPressAndHoldEnabled="False"
+        Stylus.IsFlicksEnabled="False"
+        Stylus.IsTapFeedbackEnabled="False"
         Opacity="0">
     <Canvas x:Name="Root" ClipToBounds="False">
         <Grid x:Name="PillHost" ClipToBounds="False">
@@ -48,6 +51,7 @@
                 <views:LiveTranslateView x:Name="LiveTranslateNotice"/>
                 <views:ShelfView x:Name="ShelfCard"/>
                 <views:ClipboardHistoryView x:Name="ClipboardCard"/>
+                <views:QuickMenuView x:Name="QuickMenuCard"/>
             </Grid>
         </Grid>
     </Canvas>

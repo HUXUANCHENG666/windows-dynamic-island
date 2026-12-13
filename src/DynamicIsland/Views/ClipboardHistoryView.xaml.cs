@@ -62,12 +62,19 @@ public partial class ClipboardHistoryView : UserControl
 
     public bool IsScrollHit(Point screenPoint)
     {
-        if (!IsVisible || !HistoryScroll.IsVisible || HistoryScroll.ActualWidth < 1)
+        if (!IsVisible)
+            return false;
+        return Hit(HeaderButtons, screenPoint) || Hit(HistoryScroll, screenPoint);
+    }
+
+    static bool Hit(FrameworkElement el, Point screenPoint)
+    {
+        if (!el.IsVisible || el.ActualWidth < 1 || el.ActualHeight < 1)
             return false;
         try
         {
-            var local = HistoryScroll.PointFromScreen(screenPoint);
-            return local.X >= 0 && local.Y >= 0 && local.X <= HistoryScroll.ActualWidth && local.Y <= HistoryScroll.ActualHeight;
+            var local = el.PointFromScreen(screenPoint);
+            return local.X >= 0 && local.Y >= 0 && local.X <= el.ActualWidth && local.Y <= el.ActualHeight;
         }
         catch { return false; }
     }
@@ -96,9 +103,9 @@ public partial class ClipboardHistoryView : UserControl
         var font = TitleText.FontFamily;
         var row = new Border
         {
-            CornerRadius = new CornerRadius(11),
-            Padding = new Thickness(10, 7, 8, 7),
-            Margin = new Thickness(0, 0, 0, 6),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(11, 9, 8, 9),
+            Margin = new Thickness(0, 0, 0, 7),
             Background = RowBg,
             ToolTip = entry.Preview
         };
@@ -129,12 +136,14 @@ public partial class ClipboardHistoryView : UserControl
 
         var transBtn = new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(7, 3, 7, 3),
+            MinWidth = 32,
+            MinHeight = 30,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(9, 5, 9, 5),
             Margin = new Thickness(0, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "直接翻译这条内容",
-            Child = new TextBlock { Text = "译", FontFamily = font, FontSize = 11, Foreground = HistoryAccent, FontWeight = FontWeights.SemiBold }
+            Child = new TextBlock { Text = "译", FontFamily = font, FontSize = 11.5, Foreground = HistoryAccent, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
         Ui.Hover(transBtn, Theme.Chip, Theme.ChipHover);
         transBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; TranslateRequested?.Invoke(this, entry); };
@@ -142,11 +151,12 @@ public partial class ClipboardHistoryView : UserControl
 
         var copyBtn = new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(8, 3, 8, 3),
+            MinHeight = 30,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 5, 10, 5),
             Margin = new Thickness(0, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "复制", FontFamily = font, FontSize = 11, Foreground = Theme.Title }
+            Child = new TextBlock { Text = "复制", FontFamily = font, FontSize = 11.5, Foreground = Theme.Title, VerticalAlignment = VerticalAlignment.Center }
         };
         Ui.Hover(copyBtn, Theme.Chip, Theme.ChipHover);
         copyBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; CopyRequested?.Invoke(this, entry); };
@@ -154,11 +164,11 @@ public partial class ClipboardHistoryView : UserControl
 
         var delBtn = new Border
         {
-            Width = 22,
-            Height = 22,
-            CornerRadius = new CornerRadius(11),
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "×", FontFamily = font, FontSize = 13, Foreground = Theme.Artist, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Child = new TextBlock { Text = "×", FontFamily = font, FontSize = 15, Foreground = Theme.Artist, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
         Ui.Hover(delBtn, Brushes.Transparent, Theme.ChipHover);
         delBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; RemoveRequested?.Invoke(this, entry.Id); };

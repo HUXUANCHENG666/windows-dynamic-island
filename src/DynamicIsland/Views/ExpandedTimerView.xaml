@@ -14,24 +14,24 @@
                    Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"/>
         <TextBlock x:Name="Caption" Grid.Row="1" FontSize="13" HorizontalAlignment="Center" Margin="0,2,0,0"/>
         <StackPanel x:Name="Controls" Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center">
-            <Border x:Name="Minus" Width="36" Height="36" CornerRadius="18" Margin="0,0,8,0">
+            <Border x:Name="Minus" Width="40" Height="40" CornerRadius="20" Margin="0,0,8,0">
                 <TextBlock Text="−" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
-            <Border x:Name="Toggle" Height="36" CornerRadius="18" Padding="16,0" Margin="0,0,8,0">
+            <Border x:Name="Toggle" Height="40" CornerRadius="20" Padding="18,0" Margin="0,0,8,0">
                 <TextBlock x:Name="ToggleText" Text="开始" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Border>
-            <Border x:Name="Reset" Height="36" CornerRadius="18" Padding="14,0" Margin="0,0,8,0">
+            <Border x:Name="Reset" Height="40" CornerRadius="20" Padding="15,0" Margin="0,0,8,0">
                 <TextBlock x:Name="ResetText" Text="重置" FontSize="13" VerticalAlignment="Center"/>
             </Border>
-            <Border x:Name="Plus" Width="36" Height="36" CornerRadius="18">
+            <Border x:Name="Plus" Width="40" Height="40" CornerRadius="20">
                 <TextBlock Text="+" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
         </StackPanel>
-        <StackPanel x:Name="Modes" Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
-            <Border x:Name="StopwatchMode" Height="26" CornerRadius="13" Padding="12,0" Margin="0,0,6,0">
+        <StackPanel x:Name="Modes" Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+            <Border x:Name="StopwatchMode" Height="30" CornerRadius="15" Padding="14,0" Margin="0,0,6,0">
                 <TextBlock x:Name="StopwatchModeText" Text="秒表" FontSize="12" VerticalAlignment="Center"/>
             </Border>
-            <Border x:Name="CountdownMode" Height="26" CornerRadius="13" Padding="12,0">
+            <Border x:Name="CountdownMode" Height="30" CornerRadius="15" Padding="14,0">
                 <TextBlock x:Name="CountdownModeText" Text="倒计时" FontSize="12" VerticalAlignment="Center"/>
             </Border>
         </StackPanel>
