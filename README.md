@@ -10,20 +10,6 @@
 
 ---
 
-## 预览
-
-以下静态预览图由 `tools/RenderMock` 使用同一套超椭圆与弹簧曲线渲染（动图见 [`docs/previews/motion.gif`](docs/previews/motion.gif)）；实机运行时采用 Segoe UI Variable / 微软雅黑与 GPU 零回读玻璃渲染管线。
-
-![几种状态](docs/previews/states-light.png)
-
-![深色背景](docs/previews/states-dark.png)
-
-![展开过程](docs/previews/motion.png)
-
-![圆角和弹簧曲线](docs/previews/corners.png)
-
----
-
 ## 下载和运行
 
 1. 获取发布包 `DynamicIsland-win-x64.zip`（或本机打包后的 `artifacts/publish-v2/`），将整个目录解压到本地文件夹。
