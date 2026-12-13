@@ -152,5 +152,6 @@ public static class AppearancePolicy
         settings.LiveTranslateHeight = ClampLiveTranslateHeight(settings.LiveTranslateHeight);
         settings.PerformanceMode = ToSetting(ParsePerformance(settings.PerformanceMode));
         settings.IdleCapsuleStyle = ToSetting(ParseIdleCapsule(settings.IdleCapsuleStyle));
+        Settings.IdleToolsPolicy.Normalize(settings);
     }
 }

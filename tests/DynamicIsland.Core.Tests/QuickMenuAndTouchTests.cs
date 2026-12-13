@@ -1,4 +1,5 @@
 using DynamicIsland.Core.Island;
+using DynamicIsland.Core.Settings;
 
 namespace DynamicIsland.Core.Tests;
 
@@ -88,5 +89,32 @@ public sealed class QuickMenuAndTouchTests
         director.Tap(t0.AddMilliseconds(300));
         Assert.False(director.Expanded);
         Assert.False(director.TouchSession);
+    }
+
+    [Fact]
+    public void IdleToolsPolicy_SupportsShowHideReorderResetAndJsonRoundTrip()
+    {
+        var settings = new AppSettings();
+        var initial = IdleToolsPolicy.VisibleTools(settings);
+        Assert.Equal(IdleToolsPolicy.DefaultOrder, initial);
+
+        // 隐藏摄像头与秒表，并把剪贴板移到第一位
+        IdleToolsPolicy.SetVisible(settings, IdleToolKind.Camera, false);
+        IdleToolsPolicy.SetVisible(settings, IdleToolKind.Stopwatch, false);
+        IdleToolsPolicy.Move(settings, IdleToolKind.Clipboard, -5);
+
+        var visible = IdleToolsPolicy.VisibleTools(settings);
+        Assert.Equal(4, visible.Count);
+        Assert.Equal(IdleToolKind.Clipboard, visible[0]);
+        Assert.DoesNotContain(IdleToolKind.Camera, visible);
+        Assert.DoesNotContain(IdleToolKind.Stopwatch, visible);
+
+        // JSON 持久化后再读回保持自定义顺序与显隐
+        var restored = SettingsJson.Deserialize(SettingsJson.Serialize(settings));
+        Assert.Equal(visible, IdleToolsPolicy.VisibleTools(restored));
+
+        // 重置恢复默认 6 项顺序
+        IdleToolsPolicy.Reset(restored);
+        Assert.Equal(IdleToolsPolicy.DefaultOrder, IdleToolsPolicy.VisibleTools(restored));
     }
 }

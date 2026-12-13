@@ -4,122 +4,247 @@
              Focusable="False"
              Stylus.IsPressAndHoldEnabled="False"
              Stylus.IsFlicksEnabled="False">
-    <Grid Margin="14,12,14,12">
+    <UserControl.Resources>
+        <Style x:Key="MenuTextBox" TargetType="TextBox">
+            <Setter Property="Foreground" Value="#F4F7FA"/>
+            <Setter Property="Background" Value="#99101722"/>
+            <Setter Property="CaretBrush" Value="#A7F3D0"/>
+            <Setter Property="SelectionBrush" Value="#3E7B67"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="BorderBrush" Value="#66FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Surface" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#86EFAC"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MenuPasswordBox" TargetType="PasswordBox">
+            <Setter Property="Foreground" Value="#F4F7FA"/>
+            <Setter Property="Background" Value="#99101722"/>
+            <Setter Property="CaretBrush" Value="#A7F3D0"/>
+            <Setter Property="SelectionBrush" Value="#3E7B67"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="BorderBrush" Value="#66FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="Surface" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#86EFAC"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MenuScrollBar" TargetType="ScrollBar">
+            <Setter Property="Width" Value="6"/>
+            <Setter Property="MinWidth" Value="6"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True" Focusable="False">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Background="#77FFFFFF" CornerRadius="3" Margin="0,2"/>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="14,11,14,11">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <Grid Margin="2,0,0,10">
+        <!-- 顶栏：标题 + 完全关闭 + 收起 -->
+        <Grid Margin="2,0,0,8">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                 <Ellipse x:Name="MenuDot" Width="8" Height="8" VerticalAlignment="Center"/>
-                <TextBlock x:Name="TitleText" Text="快捷菜单" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TitleText" Text="菜单设置" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
-            <Border x:Name="CloseButton" Width="34" Height="34" CornerRadius="17" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="收起菜单">
-                <TextBlock x:Name="CloseText" Text="×" FontSize="17" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
-            </Border>
+            <StackPanel x:Name="HeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="ExitBtn" Height="34" CornerRadius="14" Padding="12,0" Margin="0,0,7,0" ToolTip="彻底退出灵动岛程序">
+                    <TextBlock x:Name="ExitText" Text="完全关闭" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="CloseButton" Width="34" Height="34" CornerRadius="17" ToolTip="收起菜单">
+                    <TextBlock x:Name="CloseText" Text="×" FontSize="17" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                </Border>
+            </StackPanel>
         </Grid>
 
+        <!-- 4 分区导航条 -->
+        <Border x:Name="TabBarHost" Grid.Row="1" CornerRadius="13" Padding="3" Margin="0,0,0,8">
+            <UniformGrid Columns="4">
+                <Border x:Name="TabAppearanceBtn" Height="34" CornerRadius="10" Margin="1">
+                    <TextBlock x:Name="TabAppearanceText" Text="外观" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="TabToolsBtn" Height="34" CornerRadius="10" Margin="1">
+                    <TextBlock x:Name="TabToolsText" Text="工具" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="TabTranslateBtn" Height="34" CornerRadius="10" Margin="1">
+                    <TextBlock x:Name="TabTranslateText" Text="翻译" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="TabPrivacyBtn" Height="34" CornerRadius="10" Margin="1">
+                    <TextBlock x:Name="TabPrivacyText" Text="隐私" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </UniformGrid>
+        </Border>
+
+        <!-- 完整设置滚动内容区 -->
         <ScrollViewer x:Name="MenuScroll"
-                      Grid.Row="1"
+                      Grid.Row="2"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       PanningMode="VerticalOnly"
+                      Padding="0,0,4,2"
                       Focusable="False"
                       CanContentScroll="False">
-            <StackPanel>
-                <Border x:Name="SkinSegmentHost" CornerRadius="14" Padding="3" Margin="0,0,0,10">
-                    <UniformGrid Columns="3">
-                        <Border x:Name="SkinDefaultBtn" Height="36" CornerRadius="11" Margin="1">
-                            <TextBlock x:Name="SkinDefaultText" Text="经典" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <Border x:Name="SkinAcrylicBtn" Height="36" CornerRadius="11" Margin="1">
-                            <TextBlock x:Name="SkinAcrylicText" Text="磨砂" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <Border x:Name="SkinGlassBtn" Height="36" CornerRadius="11" Margin="1">
-                            <TextBlock x:Name="SkinGlassText" Text="液态" FontSize="12.5" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </UniformGrid>
-                </Border>
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource MenuScrollBar}"/>
+            </ScrollViewer.Resources>
 
-                <UniformGrid x:Name="TileGrid" Columns="2" Margin="0,0,0,8">
-                    <Border x:Name="StealthTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="0,0,4,8">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse x:Name="StealthDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="StealthLabel" Text="隐身模式" FontSize="12.5" FontWeight="Medium"/>
-                                <TextBlock x:Name="StealthState" Text="已关闭" FontSize="10.5"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+            <Grid>
+                <!-- Tab 0: 外观与停靠 -->
+                <StackPanel x:Name="AppearanceSection">
+                    <TextBlock x:Name="LblSkin" Text="主题皮肤" FontSize="11.5" FontWeight="SemiBold" Margin="2,0,0,5"/>
+                    <WrapPanel x:Name="SkinWrap" Margin="0,0,0,8"/>
 
-                    <Border x:Name="StartupTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="4,0,0,8">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse x:Name="StartupDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="StartupLabel" Text="开机启动" FontSize="12.5" FontWeight="Medium"/>
-                                <TextBlock x:Name="StartupState" Text="已关闭" FontSize="10.5"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                    <TextBlock x:Name="LblPerf" Text="性能档位（核显友好）" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="PerfWrap" Margin="0,0,0,8"/>
 
-                    <Border x:Name="ShelfTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="0,0,4,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse x:Name="ShelfDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="ShelfLabel" Text="文件暂存" FontSize="12.5" FontWeight="Medium"/>
-                                <TextBlock x:Name="ShelfState" Text="拖入暂存" FontSize="10.5"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                    <TextBlock x:Name="LblIdleStyle" Text="空闲胶囊表现" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="IdleStyleWrap" Margin="0,0,0,8"/>
 
-                    <Border x:Name="ClipboardTile" MinHeight="44" CornerRadius="14" Padding="12,8" Margin="4,0,0,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse x:Name="ClipboardDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="ClipboardLabel" Text="剪贴板" FontSize="12.5" FontWeight="Medium"/>
-                                <TextBlock x:Name="ClipboardState" Text="暂无记录" FontSize="10.5"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                </UniformGrid>
+                    <TextBlock x:Name="LblEffects" Text="光效与启动" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="EffectsWrap" Margin="0,0,0,8"/>
 
-                <StackPanel x:Name="MonitorSection" Visibility="Collapsed" Margin="0,2,0,6">
-                    <TextBlock x:Name="MonitorHeader" Text="显示屏幕" FontSize="11" Margin="4,0,0,5"/>
-                    <WrapPanel x:Name="MonitorList" Orientation="Horizontal"/>
+                    <TextBlock x:Name="LblMonitors" Text="显示屏幕" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="MonitorWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblDock" Text="停靠位置" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="DockWrap" Margin="0,0,0,4"/>
                 </StackPanel>
-            </StackPanel>
-        </ScrollViewer>
 
-        <Grid Grid.Row="2" Margin="0,8,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="3*"/>
-                <ColumnDefinition Width="8"/>
-                <ColumnDefinition Width="2*"/>
-            </Grid.ColumnDefinitions>
-            <Border x:Name="SettingsBtn" Grid.Column="0" Height="42" CornerRadius="14">
-                <TextBlock x:Name="SettingsText" Text="打开设置" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <Border x:Name="ExitBtn" Grid.Column="2" Height="42" CornerRadius="14">
-                <TextBlock x:Name="ExitText" Text="退出" FontSize="13" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-        </Grid>
+                <!-- Tab 1: 快捷工具自定义（显隐 + 排位）与快捷触发 -->
+                <StackPanel x:Name="ToolsSection" Visibility="Collapsed">
+                    <Grid Margin="2,0,2,6">
+                        <TextBlock x:Name="LblToolCustom" Text="展开待机卡快捷工具（开关显隐 · 上下调位置）" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        <Border x:Name="ResetToolsBtn" Height="28" CornerRadius="10" Padding="10,0" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock x:Name="ResetToolsText" Text="恢复默认" FontSize="11" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <StackPanel x:Name="ToolOrderList" Margin="0,0,0,10"/>
+
+                    <TextBlock x:Name="LblQuickActions" Text="其他快捷操作" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,6"/>
+                    <WrapPanel x:Name="QuickActionsWrap" Margin="0,0,0,4"/>
+                </StackPanel>
+
+                <!-- Tab 2: 完整翻译设置 -->
+                <StackPanel x:Name="TranslateSection" Visibility="Collapsed">
+                    <WrapPanel x:Name="LiveToggleWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblLiveSource" Text="实时翻译 · 音源语言" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="LiveSourceWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblLiveTarget" Text="实时翻译 · 译成" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="LiveTargetWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblDirection" Text="剪贴板翻译方向" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="DirectionWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblProvider" Text="翻译接口" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="ProviderWrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="ProviderHintText" FontSize="11" Margin="2,0,2,6" TextWrapping="Wrap"/>
+
+                    <StackPanel x:Name="ApiFieldsPanel" Visibility="Collapsed" Margin="0,2,0,6">
+                        <TextBlock x:Name="ApiUrlLabel" Text="接口地址" FontSize="11.5" Margin="2,0,0,4"/>
+                        <TextBox x:Name="ApiUrlBox" Style="{StaticResource MenuTextBox}" Margin="0,0,0,6" TextChanged="ApiField_Changed"/>
+
+                        <TextBlock x:Name="ApiModelLabel" Text="模型名称" FontSize="11.5" Margin="2,0,0,4"/>
+                        <TextBox x:Name="ApiModelBox" Style="{StaticResource MenuTextBox}" Margin="0,0,0,6" TextChanged="ApiField_Changed"/>
+
+                        <TextBlock x:Name="ApiKeyLabel" Text="API 密钥" FontSize="11.5" Margin="2,0,0,4"/>
+                        <PasswordBox x:Name="ApiKeyBox" Style="{StaticResource MenuPasswordBox}" Margin="0,0,0,6" PasswordChanged="ApiKey_Changed"/>
+
+                        <TextBlock x:Name="ApiRegionLabel" Text="Azure 区域（global 可留空）" FontSize="11.5" Margin="2,0,0,4"/>
+                        <TextBox x:Name="ApiRegionBox" Style="{StaticResource MenuTextBox}" Margin="0,0,0,4" TextChanged="ApiField_Changed"/>
+                    </StackPanel>
+
+                    <TextBlock x:Name="ApiStatusText" FontSize="11" Margin="2,2,2,6" TextWrapping="Wrap"/>
+                    <WrapPanel x:Name="ApiButtonsWrap" Margin="0,0,0,4">
+                        <Border x:Name="ApiSaveBtn" Height="36" CornerRadius="12" Padding="14,0" Margin="0,0,8,4">
+                            <TextBlock x:Name="ApiSaveText" Text="保存接口配置" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="ApiRevertBtn" Height="36" CornerRadius="12" Padding="14,0" Margin="0,0,0,4">
+                            <TextBlock x:Name="ApiRevertText" Text="撤销修改" FontSize="12" VerticalAlignment="Center"/>
+                        </Border>
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- Tab 3: 通知、隐身与应用名单 -->
+                <StackPanel x:Name="PrivacySection" Visibility="Collapsed">
+                    <TextBlock x:Name="LblPrivacyToggles" Text="通知与隐身" FontSize="11.5" FontWeight="SemiBold" Margin="2,0,0,5"/>
+                    <WrapPanel x:Name="PrivacyTogglesWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblHideAdd" Text="应用隐身名单（前台时自动收成边缘小点）" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5" TextWrapping="Wrap"/>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="HideNameBox" Style="{StaticResource MenuTextBox}" KeyDown="HideNameBox_KeyDown"/>
+                        <Border x:Name="HideAddBtn" Grid.Column="1" Height="36" CornerRadius="10" Padding="14,0" Margin="6,0,0,0">
+                            <TextBlock x:Name="HideAddText" Text="添加" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <WrapPanel x:Name="HideToolsWrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="HideStatusText" FontSize="11" Margin="2,2,2,6" TextWrapping="Wrap"/>
+
+                    <TextBlock x:Name="LblHideListed" Text="已加入（点击移除）" FontSize="11.5" FontWeight="SemiBold" Margin="2,4,0,5"/>
+                    <WrapPanel x:Name="HideListedWrap" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="LblRunningApps" Text="正在运行（点击加入）" FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,5"/>
+                    <WrapPanel x:Name="RunningAppsWrap" Margin="0,0,0,4"/>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </UserControl>

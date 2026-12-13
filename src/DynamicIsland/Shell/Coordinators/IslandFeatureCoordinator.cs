@@ -125,29 +125,18 @@ internal sealed class IslandFeatureCoordinator
         _window.ExpandedIdle.ShelfRequested += (_, _) => OpenShelf();
         _window.ExpandedIdle.ClipboardHistoryRequested += (_, _) => OpenClipboardHistory();
         _window.ExpandedIdle.MenuRequested += (_, _) => OpenQuickMenu(fromTouch: _window.LastPointerKind == PointerKind.Touch);
+        _window.ExpandedIdle.ApplyTools(IdleToolsPolicy.VisibleTools(_services.Settings));
 
-        _window.QuickMenuCard.CloseRequested += (_, _) => { _director.SetQuickMenu(false, collapse: true); _window.Nudge(); };
-        _window.QuickMenuCard.SkinSelected += (_, skin) => { _window.SetIslandSkin(skin); RefreshQuickMenuUi(); };
-        _window.QuickMenuCard.StealthToggled += (_, _) => { _window.ToggleStealth(); RefreshQuickMenuUi(); };
-        _window.QuickMenuCard.StartupToggled += (_, _) =>
-        {
-            try { StartupRegistration.SetEnabled(!StartupRegistration.IsEnabled()); }
-            catch (Exception ex) { Log.Error("startup", ex); }
-            RefreshQuickMenuUi();
-        };
-        _window.QuickMenuCard.ShelfRequested += (_, _) => OpenShelf();
-        _window.QuickMenuCard.ClipboardRequested += (_, _) => OpenClipboardHistory();
-        _window.QuickMenuCard.MonitorSelected += (_, device) =>
-        {
-            _window.SelectMonitor(device);
-            _director.SetQuickMenu(false, collapse: true);
-            _window.Nudge();
-        };
-        _window.QuickMenuCard.SettingsRequested += (_, _) =>
+        _window.QuickMenuCard.Bind(_window);
+        _window.QuickMenuCard.CloseRequested += (_, _) =>
         {
             _director.SetQuickMenu(false, collapse: true);
+            _window.RestoreForegroundAfterMenu();
             _window.Nudge();
-            _window.OpenSettings();
+        };
+        _window.QuickMenuCard.IdleToolsChanged += (_, _) =>
+        {
+            _window.ExpandedIdle.ApplyTools(IdleToolsPolicy.VisibleTools(_services.Settings));
         };
         _window.QuickMenuCard.ExitRequested += (_, _) => _window.ExitApp();
 
@@ -400,17 +389,7 @@ internal sealed class IslandFeatureCoordinator
 
     public void RefreshQuickMenuUi()
     {
-        var skin = AppearancePolicy.ParseSkin(_services.Settings.IslandSkin);
-        bool startup = false;
-        try { startup = StartupRegistration.IsEnabled(); } catch { }
-        _window.QuickMenuCard.RefreshState(
-            skin,
-            _services.Settings.Stealth,
-            startup,
-            _shelf.Count,
-            _clipboardHistory.Count,
-            MonitorEnumerator.Enumerate(),
-            _services.Settings.MonitorDeviceName);
+        _window.QuickMenuCard.RefreshAll();
     }
 
     public void HandleMediaSwipe(TouchSwipeAction action)

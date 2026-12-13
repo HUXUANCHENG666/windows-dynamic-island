@@ -60,8 +60,8 @@ public static class IslandMetrics
     public const double ClipboardHistoryW = 440;
     public const double ClipboardHistoryH = 258;
 
-    public const double QuickMenuW = 352;
-    public const double QuickMenuH = 304;
+    public const double QuickMenuW = 540;
+    public const double QuickMenuH = 372;
 
     public const double VerticalWindowWidth = 420;
     public const double VerticalWindowHeight = 600;
@@ -105,8 +105,8 @@ public static class IslandMetrics
     public const double VClipboardHistoryW = 248;
     public const double VClipboardHistoryH = 408;
 
-    public const double VQuickMenuW = 250;
-    public const double VQuickMenuH = 412;
+    public const double VQuickMenuW = 340;
+    public const double VQuickMenuH = 516;
 
     public static readonly IslandFrame StealthDot = new(12, 12, 6, 2);
 

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using DynamicIsland.Core.Island;
+using DynamicIsland.Core.Settings;
 using DynamicIsland.Core.SystemState;
 using DynamicIsland.Visuals;
 
@@ -18,6 +19,7 @@ public partial class ExpandedIdleView : UserControl
     readonly HoverFill _translateLook = new();
     readonly HoverFill _shelfLook = new();
     readonly HoverFill _clipboardLook = new();
+    readonly Dictionary<IdleToolKind, Border> _toolChips;
     bool _vertical;
     SystemSnapshot _lastStats = SystemSnapshot.Empty;
 
@@ -32,6 +34,16 @@ public partial class ExpandedIdleView : UserControl
     public ExpandedIdleView()
     {
         InitializeComponent();
+        _toolChips = new Dictionary<IdleToolKind, Border>
+        {
+            [IdleToolKind.Stopwatch] = Stopwatch,
+            [IdleToolKind.Focus] = FocusChip,
+            [IdleToolKind.Camera] = CameraChip,
+            [IdleToolKind.LiveTranslate] = TranslateChip,
+            [IdleToolKind.Shelf] = ShelfChip,
+            [IdleToolKind.Clipboard] = ClipboardChip
+        };
+
         Clock.FontFamily = new FontFamily(IslandFonts.Display);
         Date.FontFamily = new FontFamily(IslandFonts.Ui);
         MenuGlyph.FontFamily = Date.FontFamily;
@@ -46,7 +58,7 @@ public partial class ExpandedIdleView : UserControl
         Clock.Foreground = Theme.Title;
         Date.Foreground = Theme.Artist;
         MenuGlyph.Foreground = Theme.Title;
-        StatsLine.Foreground = Theme.Artist;
+        StatsLine.Foreground = Theme.Title;
         StopwatchText.Foreground = Theme.Title;
         CameraText.Foreground = Theme.Title;
         TranslateText.Foreground = Theme.Title;
@@ -62,6 +74,10 @@ public partial class ExpandedIdleView : UserControl
         TranslateIcon.Stroke = Theme.Title;
         FocusIcon.Data = Geometry.Parse(Glyphs.Focus);
         FocusIcon.Stroke = Theme.Title;
+        ShelfIcon.Data = Geometry.Parse(Glyphs.Shelf);
+        ShelfIcon.Stroke = Theme.Title;
+        ClipboardIcon.Data = Geometry.Parse(Glyphs.Clipboard);
+        ClipboardIcon.Stroke = Theme.Title;
 
         Ui.Hover(MenuButton, _menuLook);
         Ui.Hover(Stopwatch, _stopwatchLook);
@@ -79,6 +95,18 @@ public partial class ExpandedIdleView : UserControl
         FocusChip.MouseLeftButtonUp += (_, e) => { e.Handled = true; FocusRequested?.Invoke(this, EventArgs.Empty); };
         ShelfChip.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShelfRequested?.Invoke(this, EventArgs.Empty); };
         ClipboardChip.MouseLeftButtonUp += (_, e) => { e.Handled = true; ClipboardHistoryRequested?.Invoke(this, EventArgs.Empty); };
+    }
+
+    /// <summary>按用户在菜单中自定义的显隐与排位动态排列底部快捷工具。</summary>
+    public void ApplyTools(IReadOnlyList<IdleToolKind> visibleOrder)
+    {
+        Actions.Children.Clear();
+        foreach (var kind in visibleOrder)
+        {
+            if (_toolChips.TryGetValue(kind, out var chip))
+                Actions.Children.Add(chip);
+        }
+        Actions.Visibility = Actions.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void ApplySkin(IslandSkin skin)
@@ -128,7 +156,7 @@ public partial class ExpandedIdleView : UserControl
     {
         if (!IsVisible)
             return false;
-        return Hit(MenuButton, screenPoint) || Hit(Actions, screenPoint);
+        return Hit(MenuButton, screenPoint) || (Actions.Visibility == Visibility.Visible && Hit(Actions, screenPoint));
     }
 
     static void StyleChip(Border border, HoverFill fill, bool glass)

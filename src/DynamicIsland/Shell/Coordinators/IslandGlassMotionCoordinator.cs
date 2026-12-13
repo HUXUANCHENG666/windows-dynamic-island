@@ -414,13 +414,13 @@ internal sealed class IslandGlassMotionCoordinator : IAsyncDisposable
             _optics.Step(dt, visualLeft, visualTop, visualW, visualH, dpi);
         var optics = isAcrylic ? default : _optics.Frame(visualW / (double)pillWidth, visualH / (double)pillHeight);
         double age = _lastCaptureUtc == default ? double.MaxValue : (DateTime.UtcNow - _lastCaptureUtc).TotalSeconds;
-        bool frostedCapture = isAcrylic || _director.LiveTranslateOpen;
+        bool frostedCapture = isAcrylic || _director.LiveTranslateOpen || _director.QuickMenuOpen;
 
         if (GlassWork.ShouldCapture(moving, resizing, age, _refraction.CaptureInFlight, frostedCapture, isAcrylic || _refraction.EffectiveLowPower) &&
             _refraction.TryBeginCapture(pillLeft, pillTop, pillWidth, pillHeight, visualLeft, visualTop, visualW, visualH, radius * dpi, dpi))
             _lastCaptureUtc = DateTime.UtcNow;
 
-        double frostSpread = isAcrylic ? 5.5 : (_director.LiveTranslateOpen ? 3.5 : 1.0);
+        double frostSpread = isAcrylic ? 5.5 : (_director.LiveTranslateOpen ? 3.5 : (_director.QuickMenuOpen ? 2.6 : 1.0));
         if (_refraction.TryPresent(pillWidth, pillHeight, radius * dpi, isAcrylic ? null : _liquid, moving || resizing, dpi, visualLeft, visualTop, visualW / (double)pillWidth, visualH / (double)pillHeight, optics, frostSpread))
             GlassSkin.UpdateRefraction(_window, _refraction.Image, _refraction.Shade, _refraction.GpuImage);
         GlassSkin.UpdateAdaptiveScrim(_window, _refraction.BackdropLuma, frostedCapture);

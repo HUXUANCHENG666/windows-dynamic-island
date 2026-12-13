@@ -71,6 +71,12 @@ public sealed class AppSettings
     /// <summary>充电/翻译/专注/拖放时的动态边缘呼吸流光开关。</summary>
     public bool ShowEdgeGlow { get; set; } = true;
 
+    /// <summary>展开待机卡片中快捷工具的自定义排序 ID 列表。</summary>
+    public List<string>? IdleToolOrder { get; set; }
+
+    /// <summary>展开待机卡片中已隐藏的快捷工具 ID 列表。</summary>
+    public List<string>? HiddenIdleTools { get; set; }
+
     /// <summary>用户希望在岛上显示通知中心。默认关，允许之后才会去读。</summary>
     public bool NotificationCenter { get; set; }
 

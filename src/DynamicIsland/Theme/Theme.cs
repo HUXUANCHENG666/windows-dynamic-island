@@ -25,10 +25,13 @@ static class Theme
     public static SolidColorBrush Danger { get; } = Solid(Palette.Danger);
     public static SolidColorBrush Live { get; } = Solid(Palette.Live);
     public static SolidColorBrush Ink { get; } = Solid(Palette.Ink);
-    public static SolidColorBrush GlassKey { get; } = Solid(new Rgba(244, 251, 255, 42));
-    public static SolidColorBrush GlassKeyHover { get; } = Solid(new Rgba(244, 251, 255, 78));
-    public static SolidColorBrush GlassKeyPress { get; } = Solid(new Rgba(244, 251, 255, 104));
-    public static SolidColorBrush GlassKeyStroke { get; } = Solid(new Rgba(244, 251, 255, 130));
+    public static SolidColorBrush GlassKey { get; } = Solid(new Rgba(12, 18, 28, 116));
+    public static SolidColorBrush GlassKeyHover { get; } = Solid(new Rgba(20, 30, 44, 156));
+    public static SolidColorBrush GlassKeyPress { get; } = Solid(new Rgba(28, 42, 60, 192));
+    public static SolidColorBrush GlassKeyStroke { get; } = Solid(new Rgba(244, 251, 255, 116));
+    public static SolidColorBrush GlassActive { get; } = Solid(new Rgba(48, 132, 108, 208));
+    public static SolidColorBrush GlassActiveHover { get; } = Solid(new Rgba(58, 150, 122, 224));
+    public static SolidColorBrush GlassActiveStroke { get; } = Solid(new Rgba(168, 240, 214, 185));
     public static LinearGradientBrush IslandFill { get; } = MakeFill();
 
     public static SolidColorBrush Solid(Rgba color)

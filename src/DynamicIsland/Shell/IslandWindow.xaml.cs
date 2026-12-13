@@ -32,7 +32,6 @@ public partial class IslandWindow : Window, IIslandShellActions
     readonly IslandTranslationCoordinator _translation;
     readonly IslandFeatureCoordinator _features;
 
-    TrayController? _tray;
     SettingsWindow? _settingsWindow;
     DispatcherTimer? _slow;
     bool _shutdown;
@@ -143,12 +142,6 @@ public partial class IslandWindow : Window, IIslandShellActions
         Top = SystemParameters.VirtualScreenTop;
     }
 
-    internal void AttachTray(TrayController tray)
-    {
-        _tray = tray;
-        UpdateTooltip();
-    }
-
     public async Task StartServicesAsync()
     {
         await _services.StartCoreAsync();
@@ -174,7 +167,10 @@ public partial class IslandWindow : Window, IIslandShellActions
                 OpenCountdown(command.Minutes <= 0 ? 25 : command.Minutes);
                 break;
             default:
-                _director.Click(DateTime.UtcNow);
+                if (_director.ShowAsDot)
+                    _features.OpenQuickMenu(fromTouch: false);
+                else
+                    _director.Click(DateTime.UtcNow);
                 Nudge();
                 break;
         }
@@ -183,6 +179,13 @@ public partial class IslandWindow : Window, IIslandShellActions
     public void TrayClick() { _director.TrayClick(DateTime.UtcNow); Nudge(); }
     public void OpenQuickMenu() => _features.OpenQuickMenu(fromTouch: false);
     internal void MarkQuickMenuOpened() => _quickMenuOpenedTick = Environment.TickCount64;
+
+    internal void RestoreForegroundAfterMenu()
+    {
+        QuickMenuCard.ClearInputFocus();
+        Focusable = false;
+        Dispatcher.BeginInvoke(_translation.RestoreForeignForegroundIfIdle, DispatcherPriority.ApplicationIdle);
+    }
     public void ShowToast(string title, string body, TimeSpan? hold = null) => _features.ShowToast(title, body, hold);
     public void ToggleNotificationCenter() => _features.ToggleNotificationCenter();
     public void OpenStopwatch() => _features.OpenStopwatch();
@@ -207,7 +210,7 @@ public partial class IslandWindow : Window, IIslandShellActions
     internal void ReleaseCamera(bool collapseUi) => _features.ReleaseCamera(collapseUi);
     internal void DecorateGlass(Geometry geometry, double width, double height, double radius) =>
         _glass.DecorateGlass(geometry, width, height, radius);
-    internal void UpdateTooltip() => _tray?.SetTooltip(_features.TooltipText);
+    internal void UpdateTooltip() { }
 
     public void SetIslandScale(double scale)
     {
@@ -315,8 +318,6 @@ public partial class IslandWindow : Window, IIslandShellActions
         _features.SaveTimer();
         _features.ReleaseCamera(collapseUi: false);
         _translation.StopLiveTranslate(collapseUi: false);
-        _tray?.Dispose();
-        _tray = null;
         Close();
     }
 
@@ -459,8 +460,6 @@ public partial class IslandWindow : Window, IIslandShellActions
         _slow?.Stop();
         _visibility.StopTimers();
         if (_settingsWindow != null) { _settingsWindow.IsEnabled = false; _settingsWindow.Close(); }
-        _tray?.Dispose();
-        _tray = null;
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         _translation.CancelPending();
         _features.ReleaseCamera(collapseUi: false);
@@ -561,6 +560,8 @@ public partial class IslandWindow : Window, IIslandShellActions
 
         if (_director.QuickMenuOpen)
         {
+            if (QuickMenuCard.IsDialogOpen)
+                return;
             long openAge = Environment.TickCount64 - _quickMenuOpenedTick;
             if (openAge >= 260)
             {
@@ -570,6 +571,7 @@ public partial class IslandWindow : Window, IIslandShellActions
                 if (escDown || (mouseDown && !CursorOnPill()))
                 {
                     _director.SetQuickMenu(false, collapse: true);
+                    RestoreForegroundAfterMenu();
                     Nudge();
                     return;
                 }
@@ -683,7 +685,9 @@ public partial class IslandWindow : Window, IIslandShellActions
                     {
                         if (!_features.TryOpenActiveToast())
                         {
-                            if (isTouchUp)
+                            if (_director.ShowAsDot)
+                                _features.OpenQuickMenu(fromTouch: isTouchUp);
+                            else if (isTouchUp)
                                 _director.Tap(DateTime.UtcNow);
                             else
                                 _director.Click(DateTime.UtcNow);
@@ -714,7 +718,8 @@ public partial class IslandWindow : Window, IIslandShellActions
                 break;
             case NativeMethods.WM_MOUSEACTIVATE:
                 handled = true;
-                if (TranslationGesture.AllowsFocusForSelection(_translation.HitTranslation()))
+                if (TranslationGesture.AllowsFocusForSelection(_translation.HitTranslation())
+                    || (_director.Mode == IslandMode.QuickMenu && NativeMethods.GetCursorPos(out var actPt) && QuickMenuCard.IsTextInputHit(new Point(actPt.X, actPt.Y))))
                 {
                     _translation.RememberForeignForeground(hwnd);
                     Focusable = true;

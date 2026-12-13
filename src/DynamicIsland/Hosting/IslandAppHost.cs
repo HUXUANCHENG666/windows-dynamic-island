@@ -68,8 +68,6 @@ internal sealed class IslandAppHost
         var settings = SettingsStore.Load();
         var services = new IslandServices(settings, Dispatcher.CurrentDispatcher);
         var window = new IslandWindow(services);
-        var tray = new TrayController(window);
-        window.AttachTray(tray);
         window.Show();
 
         List<ClientCommand> queued;
