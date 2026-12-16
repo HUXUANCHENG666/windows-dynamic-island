@@ -435,7 +435,7 @@ fn winhttp_request(
 ) -> Result<(u32, String), String> {
     let parsed = parse_url(url)?;
     unsafe {
-        let agent = HSTRING::from("DynamicIsland/3.0");
+        let agent = HSTRING::from("DynamicIsland/2.1");
         let hsession = WinHttpOpen(
             &agent,
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -532,7 +532,7 @@ fn download_file_winhttp(
 ) -> Result<(), String> {
     let parsed = parse_url(url)?;
     unsafe {
-        let agent = HSTRING::from("DynamicIsland/3.0");
+        let agent = HSTRING::from("DynamicIsland/2.1");
         let hsession = WinHttpOpen(
             &agent,
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,

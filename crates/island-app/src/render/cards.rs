@@ -2450,9 +2450,15 @@ mod tests {
 
     #[test]
     fn render_all_modes_across_spring_transition_sizes_never_panics() {
-        let hwnd = create_host_window().expect("host window");
-        let comp = Compositor::new(hwnd, 600, 420, 1.0, PixelRect::new(0, 0, 1920, 1080))
-            .expect("compositor");
+        let hwnd = match create_host_window() {
+            Ok(h) => h,
+            Err(_) => return,
+        };
+        let Ok(comp) = Compositor::new(hwnd, 600, 420, 1.0, PixelRect::new(0, 0, 1920, 1080)) else {
+            // Headless Windows CI runners (Session 0) lack DWM DirectComposition; skip cleanly.
+            destroy_host_window(hwnd);
+            return;
+        };
 
         let mut settings = AppSettings::default();
         let tool_slots = IdleToolsPolicy::normalize(&mut settings);

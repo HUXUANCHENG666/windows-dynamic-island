@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "island-app"
-version = "3.0.0"
+version = "2.1.0"
 dependencies = [
  "island-core",
  "serde",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "island-core"
-version = "3.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",

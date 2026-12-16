@@ -1,18 +1,18 @@
-# 灵动岛（Windows Dynamic Island · Rust v3 低功耗原生版）
+# 灵动岛（Windows Dynamic Island · v2.1 Rust 低功耗原生版）
 
-一块悬浮在桌面边缘的原生灵动胶囊——本分支（`refactor/rust-v3`）使用 **纯 Rust + Win32 + DirectComposition + Direct2D + DirectWrite + D3D11** 从零重构，专为**低性能轻薄本、核显设备与电池续航场景**打造极致低功耗体验。
+一块悬浮在桌面边缘的原生灵动胶囊——**v2.1.0** 使用 **纯 Rust + Win32 + DirectComposition + Direct2D + DirectWrite + D3D11** 从零原生重构，专为**低性能轻薄本、核显设备与电池续航场景**打造极致低功耗体验。
 
-它始终置顶、不占任务栏、不进 Alt+Tab、**无系统托盘图标**，岛外区域完全无锁点击穿透；完整保留经典黑 / 磨砂毛玻璃 / 液态玻璃三套主题（Apple Liquid Glass 高光反光与连续 Squircle 圆角）、8 向停靠甩动吸附、触屏专项手势、岛内完整 **5 分区菜单设置**，并已完整集成**按需剪贴板翻译（5 接口源）**、**WASAPI + 离线 Whisper 实时系统音频字幕翻译（右下角手动拖拽调窗）**与**原生 Media Foundation 摄像头画中画**。
+它始终置顶、不占任务栏、不进 Alt+Tab、**无系统托盘图标**，岛外区域完全跨进程点击穿透；提供近黑经典 / 磨砂毛玻璃 / 液态玻璃三套主题（Apple Liquid Glass 高光反光与连续 Squircle 圆角）、8 向停靠零闪烁甩动吸附、触屏专项手势、岛内完整 **5 分区菜单设置**，并集成**按需剪贴板翻译（5 接口源）**、**WASAPI + 离线 Whisper 实时系统音频字幕翻译（右下角拖拽调窗）**与**原生 Media Foundation 多摄像头画中画（热切换 + 8 向自适应拖拽调窗）**。
 
-> C# / .NET 8 正式版仍完整保留在 [`main`](https://github.com/HUXUANCHENG666/windows-dynamic-island/tree/main) 分支与 `v2.0.0` Release。
+> 旧版 C# / .NET 8 正式版归档保留在 [`v2.0.0`](https://github.com/HUXUANCHENG666/windows-dynamic-island/releases/tag/v2.0.0) 标签与 Release。
 
 ---
 
-## 实测性能与体积对比（Rust v3 vs C# v2）
+## 实测性能与体积对比（v2.1 Rust 原生版 vs v2.0 C# 版）
 
-| 指标 | C# / .NET 8 WPF（v2.0） | Rust 原生 DirectComposition（v3.0） | 提升幅度 |
+| 指标 | C# / .NET 8 WPF（v2.0） | Rust 原生 DirectComposition（v2.1） | 提升幅度 |
 | --- | --- | --- | --- |
-| **发布体积** | ~106 MB（含 .NET 运行库与解压缓存） | **0.70 MB（718 KB）原生 `.exe`**（实时字幕按需附带 `runtimes/`） | **主程序缩小 ~150×** |
+| **发布体积** | ~106 MB（含 .NET 运行库与解压缓存） | **0.71 MB（726 KB）原生 `.exe`**（完整版按需附带 Whisper `runtimes/`） | **主程序缩小 ~146×** |
 | **静置内存（WorkingSet）** | ~280 MB（CLR + WPF + DirectX 桥接） | **~57.5 MB**（含 RTX 3080 驱动映射；纯核显本约 20–30 MB） | **降低 ~5×** |
 | **静置 CPU（6 秒实测）** | ~1–3%（含后台轮询） | **0.000%（经典黑 & 磨砂毛玻璃均实测 0.0000s CPU）** | **近乎零唤醒** |
 | **启动速度** | 首次需解压单文件运行库（数秒） | **毫秒级冷启动**（零运行时依赖、零解压） | **即点即开** |
@@ -39,7 +39,9 @@
 ## 下载和运行
 
 - **系统要求**：64 位 **Windows 10 版本 2004（19041）或 Windows 11**
-- **零依赖运行**：直接运行原生 `DynamicIsland.exe`（仅 **718 KB**），无需安装 .NET 或任何系统运行库（如需实时系统音频字幕，保留同目录 `runtimes/` 即可按需加载 `whisper.dll`）。
+- **零依赖运行**：前往 [Releases](https://github.com/HUXUANCHENG666/windows-dynamic-island/releases) 下载：
+  - **完整版（`DynamicIsland-win-x64.zip`）**：含 726 KB 主程序 + `runtimes/`（CPU & Vulkan Whisper 离线字幕引擎），开箱即用全部功能；
+  - **极简单文件版（`DynamicIsland-lite-win-x64.zip`）**：仅含 726 KB 单 `.exe`（无需离线实时字幕时的最小体积选择，剪贴板翻译与多摄像头等其余功能全部可用）。
 - **命令行触发**（复用单实例）：
   ```powershell
   DynamicIsland.exe --toast "标题" "正文"
@@ -94,7 +96,7 @@ assets/            # 应用图标与 Per-Monitor DPI v2 清单
 # 运行全工作区单元测试
 cargo test --workspace
 
-# 构建 LTO 极致体积优化 Release（主程序输出 ~718 KB）
+# 构建 LTO 极致体积优化 Release（主程序输出 ~726 KB）
 cargo build --release -p island-app
 # 产物路径：target/release/DynamicIsland.exe
 ```

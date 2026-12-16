@@ -2,6 +2,8 @@ name: Build Windows Rust Release
 
 on:
   push:
+    branches: [main, refactor/rust-v3]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -23,18 +25,46 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build LTO stripped native exe
         run: cargo build --release -p island-app --locked
-      - name: Package zip
+      - name: Download Whisper.net 1.9.1 native CPU & Vulkan runtimes
         shell: pwsh
         run: |
-          $publish = "${{ runner.temp }}/publish"
-          New-Item -ItemType Directory -Force -Path $publish | Out-Null
-          Copy-Item target/release/DynamicIsland.exe "$publish/DynamicIsland.exe"
-          Copy-Item packaging/使用说明.txt "$publish/readme.txt"
-          Compress-Archive -Path "$publish/DynamicIsland.exe","$publish/readme.txt" -DestinationPath DynamicIsland-win-x64.zip
+          $ErrorActionPreference = 'Stop'
+          $tmp = "${{ runner.temp }}/whisper-nupkg"
+          $rtRoot = "${{ runner.temp }}/runtimes"
+          New-Item -ItemType Directory -Force -Path $tmp, "$rtRoot/win-x64", "$rtRoot/vulkan/win-x64" | Out-Null
+
+          $cpuUrl = 'https://api.nuget.org/v3-flatcontainer/whisper.net.runtime/1.9.1/whisper.net.runtime.1.9.1.nupkg'
+          $vkUrl  = 'https://api.nuget.org/v3-flatcontainer/whisper.net.runtime.vulkan/1.9.1/whisper.net.runtime.vulkan.1.9.1.nupkg'
+
+          Invoke-WebRequest -Uri $cpuUrl -OutFile "$tmp/cpu.zip"
+          Expand-Archive -Path "$tmp/cpu.zip" -DestinationPath "$tmp/cpu" -Force
+          Copy-Item "$tmp/cpu/build/win-x64/*.dll" "$rtRoot/win-x64/" -Force
+
+          Invoke-WebRequest -Uri $vkUrl -OutFile "$tmp/vk.zip"
+          Expand-Archive -Path "$tmp/vk.zip" -DestinationPath "$tmp/vk" -Force
+          Copy-Item "$tmp/vk/build/win-x64/*.dll" "$rtRoot/vulkan/win-x64/" -Force
+      - name: Package Full & Lite release zips
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lite = "${{ runner.temp }}/publish-lite"
+          $full = "${{ runner.temp }}/publish-full"
+          New-Item -ItemType Directory -Force -Path $lite, $full | Out-Null
+
+          Copy-Item target/release/DynamicIsland.exe "$lite/DynamicIsland.exe"
+          Copy-Item packaging/使用说明.txt "$lite/使用说明.txt"
+          Compress-Archive -Path "$lite/*" -DestinationPath DynamicIsland-lite-win-x64.zip -Force
+
+          Copy-Item target/release/DynamicIsland.exe "$full/DynamicIsland.exe"
+          Copy-Item packaging/使用说明.txt "$full/使用说明.txt"
+          Copy-Item -Recurse "${{ runner.temp }}/runtimes" "$full/runtimes"
+          Compress-Archive -Path "$full/*" -DestinationPath DynamicIsland-win-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: DynamicIsland-win-x64
-          path: DynamicIsland-win-x64.zip
+          path: |
+            DynamicIsland-win-x64.zip
+            DynamicIsland-lite-win-x64.zip
           if-no-files-found: error
 
   release:
@@ -49,4 +79,7 @@ jobs:
           name: DynamicIsland-win-x64
       - uses: softprops/action-gh-release@v2
         with:
-          files: DynamicIsland-win-x64.zip
+          generate_release_notes: true
+          files: |
+            DynamicIsland-win-x64.zip
+            DynamicIsland-lite-win-x64.zip
