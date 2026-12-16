@@ -15,7 +15,9 @@ use island_core::timer::{IslandTimer, TimerMode};
 use std::mem::ManuallyDrop;
 use windows::core::Interface;
 use windows::Foundation::Numerics::Matrix3x2;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_POINT_2F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_POINT_2F, D2D_RECT_F,
+};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1Geometry, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_ELLIPSE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT,
@@ -213,16 +215,16 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
                 (p.x + p.w * 0.04, p.y),
                 (p.x + p.w * 0.96, p.bottom()),
                 &[
-                    (0.0, (255, 255, 255, 232)),
-                    (0.22, (238, 249, 255, 160)),
-                    (0.50, (206, 232, 248, 72)),
-                    (0.82, (232, 246, 255, 138)),
-                    (1.0, (255, 255, 255, 200)),
+                    (0.0, (255, 255, 255, 245)),
+                    (0.20, (242, 250, 255, 178)),
+                    (0.50, (220, 236, 250, 78)),
+                    (0.80, (238, 248, 255, 152)),
+                    (1.0, (255, 255, 255, 218)),
                 ],
             ) {
-                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.5, None) };
+                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.55, None) };
             }
-            // Delicate inner specular reflection lip (1.8px inset)
+            // Delicate inner specular reflection lip (1.9px inset)
             if !snap.show_as_dot {
                 let inner_r = p.inset(2.1);
                 if let Ok(igeom) =
@@ -232,10 +234,10 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
                         (p.x, p.y),
                         (p.x, p.bottom()),
                         &[
-                            (0.0, (255, 255, 255, 92)),
-                            (0.28, (255, 255, 255, 14)),
+                            (0.0, (255, 255, 255, 118)),
+                            (0.26, (255, 255, 255, 22)),
                             (0.76, (255, 255, 255, 0)),
-                            (1.0, (216, 238, 255, 58)),
+                            (1.0, (232, 244, 255, 72)),
                         ],
                     ) {
                         unsafe { d2d.DrawGeometry(&igeom, &lip, 1.0, None) };
@@ -247,12 +249,32 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
                 (p.x + p.w * 0.05, p.y),
                 (p.x + p.w * 0.95, p.bottom()),
                 &[
-                    (0.0, (246, 252, 255, 188)),
-                    (0.38, (255, 255, 255, 118)),
-                    (1.0, (204, 228, 244, 108)),
+                    (0.0, (255, 255, 255, 224)),
+                    (0.32, (246, 251, 255, 134)),
+                    (0.66, (220, 232, 244, 88)),
+                    (1.0, (252, 254, 255, 172)),
                 ],
             ) {
-                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.35, None) };
+                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.4, None) };
+            }
+            if !snap.show_as_dot {
+                let inner_r = p.inset(2.0);
+                if let Ok(igeom) =
+                    comp.create_squircle_geometry(inner_r, (snap.radius - 2.0).max(1.0), snap.corner_n)
+                {
+                    if let Ok(lip) = comp.create_linear_gradient(
+                        (p.x, p.y),
+                        (p.x, p.bottom()),
+                        &[
+                            (0.0, (255, 255, 255, 76)),
+                            (0.28, (255, 255, 255, 10)),
+                            (0.78, (255, 255, 255, 0)),
+                            (1.0, (235, 245, 255, 44)),
+                        ],
+                    ) {
+                        unsafe { d2d.DrawGeometry(&igeom, &lip, 0.9, None) };
+                    }
+                }
             }
         } else {
             // Classic Black hardware top-bevel hairline matching v2 Palette
@@ -462,9 +484,21 @@ fn draw_expanded_idle(
     let p = snap.pill;
     let vertical = snap.orientation == IslandOrientation::Vertical;
 
-    // Top-right circular `···` menu button (exact v2 position & 34×34 pill)
-    let menu_btn = RectF::new(p.right() - 46.0, p.y + 11.0, 34.0, 34.0);
-    draw_button(comp, snap, menu_btn, 17.0, "···", false, glass, UiAction::OpenMenu, hits);
+    // Top-right circular `···` menu button (nested concentrically inside squircle corner with crisp vector dots)
+    let menu_btn = RectF::new(p.right() - 48.0, p.y + 13.0, 34.0, 34.0);
+    let m_hov = snap.hover_pt.map(|pt| menu_btn.contains(pt.x, pt.y)).unwrap_or(false);
+    let m_prs = snap.pressed_pt.map(|pt| menu_btn.contains(pt.x, pt.y)).unwrap_or(false);
+    let m_draw = if m_prs { menu_btn.inset(0.8) } else { menu_btn };
+    draw_button_shell(comp, m_draw, 17.0, false, m_hov, m_prs, glass);
+    let mcx = m_draw.x + m_draw.w * 0.5;
+    let mcy = m_draw.y + m_draw.h * 0.5;
+    for dx in [-5.2f32, 0.0, 5.2] {
+        fill_circle(comp, mcx + dx, mcy, 1.65, (248, 251, 255, 242));
+    }
+    hits.push(HitRegion {
+        rect: menu_btn,
+        action: UiAction::OpenMenu,
+    });
 
     // Compact auto-fitted centered system stats capsule badge (matches v2 screenshot!)
     let stats_text = if vertical {
@@ -740,8 +774,8 @@ fn draw_expanded_media(
         let elapsed_str = format_media_time(cur_secs);
         let total_str = format_media_time(snap.media.duration_secs);
 
-        draw_text(comp, &elapsed_str, RectF::new(meta_x, bar_y, 34.0, 26.0), &comp.formats.micro, (204, 214, 228, 222));
-        draw_text(comp, &total_str, RectF::new(track_rect.right() + 4.0, bar_y, 34.0, 26.0), &comp.formats.micro, (184, 196, 210, 205));
+        draw_text(comp, &elapsed_str, RectF::new(meta_x, bar_y, 34.0, 26.0), &comp.formats.micro, (238, 244, 252, 240));
+        draw_text(comp, &total_str, RectF::new(track_rect.right() + 4.0, bar_y, 34.0, 26.0), &comp.formats.micro, (226, 234, 246, 232));
 
         let line_h = if snap.seeking_ratio.is_some() { 6.0 } else { 4.5 };
         let line_y = bar_y + (26.0 - line_h) * 0.5;
@@ -783,10 +817,137 @@ fn draw_expanded_media(
     let play_r = RectF::new(cx - 24.0, ctrl_y, 48.0, 48.0);
     let next_r = RectF::new(cx + 46.0, ctrl_y + 3.0, 42.0, 42.0);
 
-    draw_button(comp, snap, prev_r, 21.0, "⏮", false, glass, UiAction::MediaPrev, hits);
-    let play_glyph = if snap.media.is_playing { "⏸" } else { "▶" };
-    draw_button(comp, snap, play_r, 24.0, play_glyph, true, glass, UiAction::MediaPlayPause, hits);
-    draw_button(comp, snap, next_r, 21.0, "⏭", false, glass, UiAction::MediaNext, hits);
+    draw_media_ctrl_button(comp, snap, prev_r, MediaGlyph::Prev, false, glass, UiAction::MediaPrev, hits);
+    draw_media_ctrl_button(
+        comp,
+        snap,
+        play_r,
+        if snap.media.is_playing { MediaGlyph::Pause } else { MediaGlyph::Play },
+        true,
+        glass,
+        UiAction::MediaPlayPause,
+        hits,
+    );
+    draw_media_ctrl_button(comp, snap, next_r, MediaGlyph::Next, false, glass, UiAction::MediaNext, hits);
+}
+
+#[derive(Clone, Copy)]
+enum MediaGlyph {
+    Prev,
+    Play,
+    Pause,
+    Next,
+}
+
+fn draw_media_ctrl_button(
+    comp: &Compositor,
+    snap: &RenderSnapshot<'_>,
+    rect: RectF,
+    glyph: MediaGlyph,
+    primary: bool,
+    glass: bool,
+    action: UiAction,
+    hits: &mut Vec<HitRegion>,
+) {
+    let hovered = snap.hover_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
+    let pressed = snap.pressed_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
+    let draw_rect = if pressed { rect.inset(1.0) } else { rect };
+    let r = draw_rect.w * 0.5;
+    let rr = D2D1_ROUNDED_RECT {
+        rect: to_d2d(draw_rect),
+        radiusX: r,
+        radiusY: r,
+    };
+
+    let icon_col = if primary {
+        // Apple Dynamic Island luminous pearl-white primary Play/Pause button
+        let fill = if pressed {
+            (218, 224, 232, 242)
+        } else if hovered {
+            (255, 255, 255, 250)
+        } else if glass {
+            (248, 251, 255, 232)
+        } else {
+            (246, 248, 252, 255)
+        };
+        comp.set_rgba8(fill.0, fill.1, fill.2, fill.3);
+        unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
+        if glass {
+            if let Ok(rim) = comp.create_linear_gradient(
+                (draw_rect.x, draw_rect.y),
+                (draw_rect.right(), draw_rect.bottom()),
+                &[(0.0, (255, 255, 255, 255)), (1.0, (220, 234, 248, 190))],
+            ) {
+                unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &rim, 1.1, None) };
+            }
+        }
+        (16, 20, 28, 255)
+    } else {
+        draw_button_shell(comp, draw_rect, r, false, hovered, pressed, glass);
+        (248, 251, 255, 248)
+    };
+
+    let cx = draw_rect.x + draw_rect.w * 0.5;
+    let cy = draw_rect.y + draw_rect.h * 0.5;
+    comp.set_rgba8(icon_col.0, icon_col.1, icon_col.2, icon_col.3);
+
+    match glyph {
+        MediaGlyph::Play => {
+            fill_triangle(comp, (cx - 4.8, cy - 7.8), (cx - 4.8, cy + 7.8), (cx + 8.0, cy));
+        }
+        MediaGlyph::Pause => {
+            let left = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F { left: cx - 5.6, top: cy - 7.4, right: cx - 1.8, bottom: cy + 7.4 },
+                radiusX: 1.7,
+                radiusY: 1.7,
+            };
+            let right = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F { left: cx + 1.8, top: cy - 7.4, right: cx + 5.6, bottom: cy + 7.4 },
+                radiusX: 1.7,
+                radiusY: 1.7,
+            };
+            unsafe {
+                comp.d2d_ctx.FillRoundedRectangle(&left, &comp.brush);
+                comp.d2d_ctx.FillRoundedRectangle(&right, &comp.brush);
+            }
+        }
+        MediaGlyph::Prev => {
+            let bar = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F { left: cx - 7.6, top: cy - 5.8, right: cx - 5.2, bottom: cy + 5.8 },
+                radiusX: 1.1,
+                radiusY: 1.1,
+            };
+            unsafe { comp.d2d_ctx.FillRoundedRectangle(&bar, &comp.brush) };
+            fill_triangle(comp, (cx + 6.4, cy - 6.0), (cx + 6.4, cy + 6.0), (cx - 4.0, cy));
+        }
+        MediaGlyph::Next => {
+            fill_triangle(comp, (cx - 6.4, cy - 6.0), (cx - 6.4, cy + 6.0), (cx + 4.0, cy));
+            let bar = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F { left: cx + 5.2, top: cy - 5.8, right: cx + 7.6, bottom: cy + 5.8 },
+                radiusX: 1.1,
+                radiusY: 1.1,
+            };
+            unsafe { comp.d2d_ctx.FillRoundedRectangle(&bar, &comp.brush) };
+        }
+    }
+
+    hits.push(HitRegion { rect, action });
+}
+
+fn fill_triangle(comp: &Compositor, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
+    let Ok(path) = (unsafe { comp.d2d_factory.CreatePathGeometry() }) else { return };
+    let Ok(sink) = (unsafe { path.Open() }) else { return };
+    unsafe {
+        sink.BeginFigure(D2D_POINT_2F { x: a.0, y: a.1 }, D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLines(&[
+            D2D_POINT_2F { x: b.0, y: b.1 },
+            D2D_POINT_2F { x: c.0, y: c.1 },
+        ]);
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        if sink.Close().is_ok() {
+            comp.d2d_ctx.FillGeometry(&path, &comp.brush, None);
+        }
+    }
 }
 
 fn draw_expanded_timer(
@@ -935,6 +1096,10 @@ fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &
         return;
     }
 
+    unsafe {
+        comp.d2d_ctx
+            .PushAxisAlignedClip(&to_d2d(body), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
     let row_h = 44.0;
     let gap = 6.0;
     for (i, item) in snap.shelf_items.iter().enumerate() {
@@ -949,6 +1114,9 @@ fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &
         draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 114.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
         draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 15.0, "复制", false, glass, UiAction::ShelfCopyOne(item.full_path.clone()), hits);
         draw_button(comp, snap, RectF::new(row.right() - 36.0, row.y + 7.0, 30.0, 30.0), 15.0, "×", false, glass, UiAction::ShelfRemove(item.full_path.clone()), hits);
+    }
+    unsafe {
+        comp.d2d_ctx.PopAxisAlignedClip();
     }
 }
 
@@ -974,6 +1142,10 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
         return;
     }
 
+    unsafe {
+        comp.d2d_ctx
+            .PushAxisAlignedClip(&to_d2d(body), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
     let row_h = 44.0;
     let gap = 6.0;
     for (i, entry) in snap.clipboard_entries.iter().enumerate() {
@@ -988,6 +1160,9 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
         draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 114.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
         draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 15.0, "复制", false, glass, UiAction::ClipboardCopy(entry.id), hits);
         draw_button(comp, snap, RectF::new(row.right() - 36.0, row.y + 7.0, 30.0, 30.0), 15.0, "×", false, glass, UiAction::ClipboardRemove(entry.id), hits);
+    }
+    unsafe {
+        comp.d2d_ctx.PopAxisAlignedClip();
     }
 }
 
@@ -1017,6 +1192,10 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
 
     let body = RectF::new(p.x + 16.0, p.y + 96.0, p.w - 32.0, p.h - 110.0);
     let mut y = body.y - snap.scroll_offset;
+    unsafe {
+        comp.d2d_ctx
+            .PushAxisAlignedClip(&to_d2d(body), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
 
     match snap.menu_tab {
         MenuTab::Appearance => {
@@ -1210,6 +1389,9 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                 );
             }
         }
+    }
+    unsafe {
+        comp.d2d_ctx.PopAxisAlignedClip();
     }
 }
 

@@ -10,12 +10,11 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
-    ID2D1GradientStopCollection, ID2D1LinearGradientBrush, ID2D1PathGeometry,
-    ID2D1SolidColorBrush, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM,
-    D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT, D2D1_COLOR_SPACE_SRGB,
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -333,7 +332,7 @@ impl Compositor {
         radius: f32,
         corner_n: f32,
     ) -> Result<ID2D1PathGeometry> {
-        let pts = build_squircle(rect, radius, corner_n, 16);
+        let pts = build_squircle(rect, radius, corner_n, 20);
         let path = unsafe { self.d2d_factory.CreatePathGeometry()? };
         let sink = unsafe { path.Open()? };
         unsafe {
@@ -373,16 +372,10 @@ impl Compositor {
             startPoint: D2D_POINT_2F { x: start.0, y: start.1 },
             endPoint: D2D_POINT_2F { x: end.0, y: end.1 },
         };
+        let rt: ID2D1RenderTarget = self.d2d_ctx.cast()?;
         unsafe {
-            let collection1 = self.d2d_ctx.CreateGradientStopCollection(
-                &d2d_stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
-                D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT,
-            )?;
-            let collection: ID2D1GradientStopCollection = collection1.into();
+            let collection =
+                rt.CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
             self.d2d_ctx.CreateLinearGradientBrush(&props, None, &collection)
         }
     }
@@ -563,4 +556,50 @@ fn create_text_formats(dwrite: &IDWriteFactory) -> Result<TextFormats> {
         clock_big: make(display, 36.0, DWRITE_FONT_WEIGHT_BOLD, true, false)?,
         clock_compact: make(display, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, false)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
+
+    #[test]
+    fn d2d_gradient_rim_and_squircle_succeed_on_warp() {
+        let levels = [D3D_FEATURE_LEVEL_11_0];
+        let mut dev = None;
+        let mut ctx = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                None,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut dev),
+                None,
+                Some(&mut ctx),
+            )
+            .expect("WARP D3D11");
+            let dxgi: IDXGIDevice = dev.unwrap().cast().unwrap();
+            let d2d_factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+            let d2d_dev = d2d_factory.CreateDevice(&dxgi).unwrap();
+            let d2d_ctx = d2d_dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE).unwrap();
+            let rt: ID2D1RenderTarget = d2d_ctx.cast().unwrap();
+            let stops = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.95 } },
+                D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.65 } },
+            ];
+            let col = rt
+                .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .expect("CreateGradientStopCollection must succeed");
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                endPoint: D2D_POINT_2F { x: 400.0, y: 200.0 },
+            };
+            let brush = d2d_ctx.CreateLinearGradientBrush(&props, None, &col);
+            assert!(brush.is_ok(), "LinearGradientBrush must succeed: {:?}", brush.err());
+        }
+    }
 }

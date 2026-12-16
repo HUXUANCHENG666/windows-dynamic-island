@@ -16,7 +16,7 @@ use crate::services::power_svc::{PowerAnnouncement, PowerService};
 use crate::services::sysmon::SystemMonitorService;
 use island_core::clipboard::ClipboardHistoryStore;
 use island_core::director::IslandDirector;
-use island_core::geometry::{hit_pill, safe_radius, snap_dip, PixelRect, PointF, RectF};
+use island_core::geometry::{build_squircle, hit_pill, safe_radius, snap_dip, PixelRect, PointF, RectF};
 use island_core::glow::{EdgeGlowKind, GlowPolicy};
 use island_core::layout::{
     pill_offset, place_window, recall_dock, remember_dock, AmbientKind, DockAnchor, IslandMetrics,
@@ -37,7 +37,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{HWND, POINT, SYSTEMTIME};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CreatePolygonRgn, DeleteObject, SetWindowRgn, ALTERNATE};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -299,27 +299,48 @@ impl AppState {
         state.recheck_occlusion();
         let init_pill = state.current_pill_rect();
         let init_rad = safe_radius(init_pill.w, init_pill.h, state.sp_r.value);
-        state.sync_window_region(init_pill, init_rad);
+        state.sync_window_region(init_pill, init_rad, state.sp_n.value);
         state.sync_hit_cache();
         Ok(state)
     }
 
-    /// Shrinks the HWND Win32 region to the exact live pill (+ tiny AA/hover halo) so that
-    /// collapsed states NEVER intercept clicks/hovers on underlying apps from other processes.
-    fn sync_window_region(&mut self, pill: RectF, radius: f32) {
+    /// Shapes the HWND Win32 region to the EXACT expanded/collapsed Squircle polygon (+ 5 DIP AA halo)
+    /// so expanded `n=4.25–4.5` corners are NEVER chopped while collapsed states pass 100% of outside
+    /// clicks cleanly through to underlying apps across all processes.
+    fn sync_window_region(&mut self, pill: RectF, radius: f32, corner_n: f32) {
         let s = self.compositor.dpi_scale.max(0.5);
-        let pad_dip = if self.director.show_as_dot() { 10.0 } else { 4.0 };
-        let x1 = ((pill.x - pad_dip) * s).floor().max(0.0) as i32;
-        let y1 = ((pill.y - pad_dip) * s).floor().max(0.0) as i32;
-        let x2 = ((pill.right() + pad_dip) * s).ceil().min(self.compositor.swap_w as f32) as i32;
-        let y2 = ((pill.bottom() + pad_dip) * s).ceil().min(self.compositor.swap_h as f32) as i32;
-        let diam = ((radius + pad_dip) * 2.0 * s).round().max(4.0) as i32;
-        let key = (x1, y1, x2, y2, diam);
+        let pad_dip = if self.director.show_as_dot() { 10.0 } else { 5.0 };
+        let inflated = RectF::new(
+            (pill.x - pad_dip).max(0.0),
+            (pill.y - pad_dip).max(0.0),
+            (pill.w + pad_dip * 2.0).min(self.host_w_dip),
+            (pill.h + pad_dip * 2.0).min(self.host_h_dip),
+        );
+        let key = (
+            (inflated.x * s).round() as i32,
+            (inflated.y * s).round() as i32,
+            (inflated.w * s).round() as i32,
+            (inflated.h * s).round() as i32,
+            ((radius + pad_dip) * 10.0).round() as i32 + ((corner_n * 10.0).round() as i32) * 10000,
+        );
         if self.last_rgn_key == Some(key) {
             return;
         }
+        let sq = build_squircle(inflated, radius + pad_dip, corner_n, 14);
+        let max_x = self.compositor.swap_w as i32;
+        let max_y = self.compositor.swap_h as i32;
+        let pts: Vec<POINT> = sq
+            .into_iter()
+            .map(|pt| POINT {
+                x: (pt.x * s).round().clamp(0.0, max_x as f32) as i32,
+                y: (pt.y * s).round().clamp(0.0, max_y as f32) as i32,
+            })
+            .collect();
+        if pts.len() < 3 {
+            return;
+        }
         unsafe {
-            let hrgn = CreateRoundRectRgn(x1, y1, x2 + 1, y2 + 1, diam, diam);
+            let hrgn = CreatePolygonRgn(&pts, ALTERNATE);
             if !hrgn.is_invalid() {
                 if SetWindowRgn(self.hwnd, hrgn, false) != 0 {
                     // System now owns `hrgn` — do NOT call DeleteObject.
@@ -1435,11 +1456,11 @@ impl AppState {
         }
         self.dirty = false;
 
-        // 8. Sync cross-process click-through region & lock-free hit cache to exact live pill
+        // 8. Sync cross-process click-through squircle polygon region & lock-free hit cache
         let pill = self.current_pill_rect();
         let radius = safe_radius(pill.w, pill.h, self.sp_r.value);
         let corner_n = self.sp_n.value.clamp(2.0, 5.0);
-        self.sync_window_region(pill, radius);
+        self.sync_window_region(pill, radius, corner_n);
         self.sync_hit_cache();
 
         // 9. Render frame via DirectComposition + Direct2D + Apple Liquid Glass HLSL shader

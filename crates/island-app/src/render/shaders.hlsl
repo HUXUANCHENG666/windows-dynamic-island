@@ -24,7 +24,7 @@ VSOut VSMain(uint id : SV_VertexID)
     return o;
 }
 
-// Smooth superellipse (Apple continuous squircle) SDF matching Squircle::build.
+// Smooth superellipse (Apple continuous squircle) SDF matching build_squircle.
 // n = 2.0 -> exact circular capsule; n = 4.2..4.5 -> continuous iOS/macOS squircle.
 float sdSquircle(float2 p, float2 halfSize, float r, float n)
 {
@@ -39,7 +39,6 @@ float sdSquircle(float2 p, float2 halfSize, float r, float n)
     float pn = clamp(n, 2.0, 6.0);
     float2 norm = mq / rr;
     float lp = pow(pow(norm.x, pn) + pow(norm.y, pn), 1.0 / pn);
-    // Approximate Euclidean distance via gradient magnitude normalization for crisp 1px AA.
     float2 g = pow(max(norm, float2(1e-5, 1e-5)), pn - 1.0);
     float gLen = max(length(g), 1e-4);
     float scale = pow(max(lp, 1e-4), pn - 1.0) / gLen;
@@ -112,10 +111,10 @@ float4 PSMain(VSOut input) : SV_Target
     float2 nrm = squircleNormal(rel, halfSize, radius, cornerN);
     float2 normPos = rel / max(halfSize, float2(1.0, 1.0));
 
-    // Shared Apple Liquid Glass lighting vectors:
-    // Primary studio overhead top-left key light + subtle opposing bottom-right caustic bounce.
-    float2 keyDir = normalize(float2(-0.44, -0.90));
-    float2 bounceDir = normalize(float2(0.46, 0.89));
+    // Apple Liquid Glass studio lighting vectors:
+    // Primary top-left overhead key light + opposing bottom-right caustic bounce.
+    float2 keyDir = normalize(float2(-0.42, -0.91));
+    float2 bounceDir = normalize(float2(0.45, 0.89));
     float keyAlign = saturate(dot(nrm, keyDir));
     float bounceAlign = saturate(dot(nrm, bounceDir));
 
@@ -123,99 +122,98 @@ float4 PSMain(VSOut input) : SV_Target
     float2 lightPos = Optics.yz;
     float interactive = saturate(Optics.w);
     float2 toLight = lightPos - normPos;
-    float lightProx = exp(-dot(toLight, toLight) * 2.1) * interactive;
+    float lightProx = exp(-dot(toLight, toLight) * 2.0) * interactive;
     float rimGlintDir = saturate(dot(nrm, normalize(toLight + float2(1e-4, 0.0))));
 
     float3 col;
 
     if (Style.y < 1.5)
     {
-        // Mode 1: Creamy Frosted Acrylic (13-tap vibrancy blur + refined glass specular bevel)
-        col = boostVibrancy(sampleFrost13(px, 11.0 * dpi), 1.16);
+        // Mode 1: Creamy Frosted Acrylic (neutral Apple frost + crisp glass specular reflections)
+        col = boostVibrancy(sampleFrost13(px, 11.5 * dpi), 1.15);
         float luma = dot(col, float3(0.299, 0.587, 0.114));
-        float bright = saturate((luma - 0.30) / 0.58);
-        float scrimAlpha = lerp(0.26, 0.54, bright) + Style.w * 0.16;
-        col = lerp(col, float3(0.06, 0.09, 0.14), saturate(scrimAlpha));
+        float bright = saturate((luma - 0.30) / 0.56);
+        float scrimAlpha = lerp(0.22, 0.48, bright) + Style.w * 0.16;
+        // Pure neutral dark smoke tint (zero muddy teal cast)
+        col = lerp(col, float3(0.055, 0.060, 0.072), saturate(scrimAlpha));
 
-        // Soft curved top glass reflection band
-        float topCurve = saturate(1.0 - (px.y - PillRect.y) / max(PillRect.w * 0.45, 1.0));
-        col += float3(0.88, 0.94, 1.0) * pow(topCurve, 2.4) * 0.09;
+        // Curved upper frosted glass gloss band
+        float topCurve = saturate(1.0 - (px.y - PillRect.y) / max(PillRect.w * 0.40, 1.0));
+        float diagSweep = 0.72 + 0.28 * saturate(0.5 - normPos.x * 0.5);
+        col += float3(1.0, 1.0, 1.0) * pow(topCurve, 2.3) * diagSweep * 0.12;
 
-        // Subtle inner rim specular bevel (top-left primary + bottom-right counter reflection)
-        float outerRim = exp(-depth / max(2.6 * dpi, 1.0));
-        float primarySpec = outerRim * (0.10 + 0.34 * pow(keyAlign, 1.8));
-        float counterSpec = outerRim * (0.14 * pow(bounceAlign, 2.2));
-        float hoverSpec = outerRim * lightProx * (0.18 + 0.28 * rimGlintDir);
-        col += float3(0.92, 0.97, 1.0) * (primarySpec + counterSpec + hoverSpec);
+        // Luminous Apple glass edge reflection (top-left primary + bottom-right counter-bounce + hover glint)
+        float outerRim = exp(-depth / max(2.4 * dpi, 1.0));
+        float softRim = exp(-depth / max(6.5 * dpi, 1.0));
+        float primarySpec = outerRim * (0.14 + 0.44 * pow(keyAlign, 1.6)) + softRim * 0.09 * pow(keyAlign, 2.0);
+        float counterSpec = outerRim * (0.24 * pow(bounceAlign, 2.0));
+        float hoverSpec = outerRim * lightProx * (0.20 + 0.32 * rimGlintDir);
+        col += float3(0.98, 0.99, 1.0) * (primarySpec + counterSpec + hoverSpec);
     }
     else
     {
-        // Mode 2: Apple Liquid Glass (1.18x quadratic dome lens + rim refraction + chromatic prism glint + specular reflections)
+        // Mode 2: Apple Liquid Glass (1.18x dome lens + curved bevel refraction + prism edge + bright specular reflections)
         float rimW = min(10.5 * dpi, min(halfSize.x, halfSize.y) * 0.46);
-        float rimFrac = saturate(1.0 - depth / max(rimW, 1.0)); // 1 at edge, 0 inside dome
+        float rimFrac = saturate(1.0 - depth / max(rimW, 1.0));
 
-        // 1.18x quadratic dome lensing (smoothly strongest in center, tapering gently into rim)
+        // 1.18x quadratic dome lensing tapering smoothly into rim
         float dome = max(0.0, (1.0 - normPos.x * normPos.x) * (1.0 - normPos.y * normPos.y));
         float contraction = (1.0 - 1.0 / 1.18) * dome * dome;
         float2 domePos = center + rel * (1.0 - contraction);
 
-        // Curved thick-glass rim refraction pulls outer world inward along surface normal
-        float rimBend = rimFrac * rimFrac * (11.5 * dpi);
+        // Thick curved glass bevel refraction pulling outer content inward along normal
+        float rimBend = rimFrac * rimFrac * (12.0 * dpi);
         float2 rimPos = px - nrm * rimBend;
 
-        // Smooth S-curve transition between interior water lens and curved glass bevel
         float rimMix = rimFrac * rimFrac * (3.0 - 2.0 * rimFrac);
         float2 samplePos = lerp(domePos, rimPos, rimMix);
 
         if (rimMix > 0.08)
         {
-            // Subtle optical RGB chromatic dispersion right inside the curved glass bevel
-            float disp = (1.15 * dpi) * rimMix * rimFrac;
-            float3 base = sampleFrost13(samplePos, (1.5 + Style.w * 2.2) * dpi);
+            // Subtle optical RGB chromatic dispersion along the thick glass bevel
+            float disp = (1.25 * dpi) * rimMix * rimFrac;
+            float3 base = sampleFrost13(samplePos, (1.4 + Style.w * 2.0) * dpi);
             float rCh = DesktopTex.SampleLevel(LinearClamp, desktopUV(samplePos - nrm * disp), 0).r;
             float bCh = DesktopTex.SampleLevel(LinearClamp, desktopUV(samplePos + nrm * disp), 0).b;
-            col = lerp(base, float3(rCh, base.g, bCh), 0.48 * rimFrac);
+            col = lerp(base, float3(rCh, base.g, bCh), 0.52 * rimFrac);
         }
         else
         {
-            col = sampleFrost13(samplePos, (1.2 + Style.w * 3.2) * dpi);
+            col = sampleFrost13(samplePos, (1.1 + Style.w * 3.0) * dpi);
         }
 
-        // Gentle glass optical clarity & vibrancy
-        col = boostVibrancy(col, 1.14);
+        col = boostVibrancy(col, 1.16);
 
-        // Adaptive readability scrim (stays crystal clear on dark/colorful wallpapers, gently dims white web pages)
+        // Adaptive neutral readability scrim
         float luma = dot(col, float3(0.299, 0.587, 0.114));
         float bright = saturate((luma - 0.34) / 0.56);
-        float scrimAlpha = lerp(0.08, 0.40, bright) + Style.w * 0.24;
-        col = lerp(col, float3(0.05, 0.08, 0.13), saturate(scrimAlpha));
+        float scrimAlpha = lerp(0.07, 0.38, bright) + Style.w * 0.22;
+        col = lerp(col, float3(0.05, 0.055, 0.068), saturate(scrimAlpha));
 
-        // Delicate inner thickness shadow just behind the luminous rim (creates authentic 3D glass depth on white backgrounds)
-        float innerDepthBand = exp(-pow((depth - 3.6 * dpi) / max(2.8 * dpi, 1.0), 2.0));
+        // Subtle dark inner thickness line right behind the bright rim (gives physical 3D glass depth on white pages)
+        float innerDepthBand = exp(-pow((depth - 3.8 * dpi) / max(2.6 * dpi, 1.0), 2.0));
         col *= 1.0 - innerDepthBand * lerp(0.06, 0.16, bright);
 
-        // Curved upper glass dome Fresnel reflection (sweeping softly across upper curved surface)
-        float domeY = saturate(1.0 - (px.y - PillRect.y) / max(PillRect.w * 0.42, 1.0));
-        float domeSweep = pow(domeY, 2.2) * (0.72 + 0.28 * saturate(0.5 - normPos.x * 0.5));
-        float innerMask = saturate(depth / max(3.5 * dpi, 1.0));
-        col += float3(0.92, 0.97, 1.0) * domeSweep * innerMask * 0.13;
+        // Curved upper glass dome Fresnel reflection band (Apple curved-lens overhead reflection)
+        float domeY = saturate(1.0 - (px.y - PillRect.y) / max(PillRect.w * 0.38, 1.0));
+        float domeSweep = pow(domeY, 2.0) * (0.70 + 0.30 * saturate(0.5 - normPos.x * 0.5));
+        float innerMask = saturate(depth / max(3.2 * dpi, 1.0));
+        col += float3(0.98, 0.99, 1.0) * domeSweep * innerMask * 0.17;
 
-        // Sharp Apple Liquid Glass primary specular rim arc (top-left grazing reflection)
-        float crispRim = exp(-depth / max(2.1 * dpi, 1.0));
-        float softRim = exp(-depth / max(6.0 * dpi, 1.0));
-        float primaryArc = crispRim * (0.18 + 0.58 * pow(keyAlign, 1.7)) + softRim * 0.12 * pow(keyAlign, 2.2);
+        // Sharp Apple Liquid Glass primary specular rim arc (top-left bright diamond reflection)
+        float crispRim = exp(-depth / max(2.0 * dpi, 1.0));
+        float softRim = exp(-depth / max(6.2 * dpi, 1.0));
+        float primaryArc = crispRim * (0.24 + 0.68 * pow(keyAlign, 1.55)) + softRim * 0.15 * pow(keyAlign, 2.0);
 
-        // Secondary opposing caustic reflection along bottom-right glass lip
-        float causticArc = crispRim * (0.34 * pow(bounceAlign, 2.1)) + softRim * 0.08 * pow(bounceAlign, 2.0);
+        // Secondary opposing caustic bounce along bottom-right glass lip
+        float causticArc = crispRim * (0.44 * pow(bounceAlign, 1.9)) + softRim * 0.10 * pow(bounceAlign, 2.0);
 
         // Interactive dynamic specular shimmer tracking pointer / drag velocity
-        float dynamicRim = crispRim * lightProx * (0.28 + 0.46 * rimGlintDir);
-        float dynamicDome = lightProx * 0.075 * dome;
+        float dynamicRim = crispRim * lightProx * (0.30 + 0.52 * rimGlintDir);
+        float dynamicDome = lightProx * 0.09 * dome;
 
-        // Cool diamond-white glass specular highlight
-        col += float3(0.94, 0.98, 1.0) * (primaryArc + dynamicRim + dynamicDome);
-        // Slightly prismatic soft-white bottom caustic bounce
-        col += float3(0.84, 0.93, 1.0) * causticArc;
+        col += float3(0.99, 1.0, 1.0) * (primaryArc + dynamicRim + dynamicDome);
+        col += float3(0.92, 0.96, 1.0) * causticArc;
     }
 
     col = saturate(col);
