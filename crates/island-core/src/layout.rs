@@ -141,13 +141,22 @@ impl IslandMetrics {
         }
     }
 
+    pub fn host_dip_for_camera(orientation: IslandOrientation, cam_w: f32, cam_h: f32) -> (f32, f32) {
+        let cw = cam_w.clamp(220.0, 960.0);
+        let ch = cam_h.clamp(160.0, 640.0);
+        match orientation {
+            IslandOrientation::Horizontal => (Self::WINDOW_W.max(cw + 80.0), Self::WINDOW_H.max(ch + 64.0)),
+            IslandOrientation::Vertical => (Self::V_WINDOW_W.max(cw + 80.0), Self::V_WINDOW_H.max(ch + 80.0)),
+        }
+    }
+
     pub fn frame_for(
         mode: IslandMode,
         expanded: bool,
         orientation: IslandOrientation,
         idle_style: IdleCapsuleStyle,
     ) -> IslandFrame {
-        Self::frame_for_live(mode, expanded, orientation, idle_style, 600.0, 260.0)
+        Self::frame_for_custom(mode, expanded, orientation, idle_style, 600.0, 260.0, 396.0, 256.0)
     }
 
     pub fn frame_for_live(
@@ -158,9 +167,23 @@ impl IslandMetrics {
         live_w: f32,
         live_h: f32,
     ) -> IslandFrame {
+        Self::frame_for_custom(mode, expanded, orientation, idle_style, live_w, live_h, 396.0, 256.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame_for_custom(
+        mode: IslandMode,
+        expanded: bool,
+        orientation: IslandOrientation,
+        idle_style: IdleCapsuleStyle,
+        live_w: f32,
+        live_h: f32,
+        cam_w: f32,
+        cam_h: f32,
+    ) -> IslandFrame {
         match orientation {
-            IslandOrientation::Horizontal => Self::horizontal(mode, expanded, idle_style, live_w, live_h),
-            IslandOrientation::Vertical => Self::vertical(mode, expanded, live_h),
+            IslandOrientation::Horizontal => Self::horizontal(mode, expanded, idle_style, live_w, live_h, cam_w, cam_h),
+            IslandOrientation::Vertical => Self::vertical(mode, expanded, live_h, cam_w, cam_h),
         }
     }
 
@@ -170,6 +193,8 @@ impl IslandMetrics {
         idle_style: IdleCapsuleStyle,
         live_w: f32,
         live_h: f32,
+        cam_w: f32,
+        cam_h: f32,
     ) -> IslandFrame {
         match mode {
             IslandMode::Idle => {
@@ -202,7 +227,12 @@ impl IslandMetrics {
             IslandMode::Volume | IslandMode::Battery => Self::pill(316.0, 76.0),
             IslandMode::Toast => Self::card(400.0, 120.0, 40.0, 3.3),
             IslandMode::Translate => Self::card(416.0, 184.0, 42.0, 4.1),
-            IslandMode::Camera => Self::card(396.0, 256.0, 46.0, 4.4),
+            IslandMode::Camera => Self::card(
+                cam_w.clamp(220.0, 960.0),
+                cam_h.clamp(160.0, 640.0),
+                42.0,
+                4.3,
+            ),
             IslandMode::LiveTranslate => Self::card(
                 live_w.clamp(380.0, 1120.0),
                 live_h.clamp(150.0, 560.0),
@@ -215,7 +245,7 @@ impl IslandMetrics {
         }
     }
 
-    fn vertical(mode: IslandMode, expanded: bool, live_h: f32) -> IslandFrame {
+    fn vertical(mode: IslandMode, expanded: bool, live_h: f32, cam_w: f32, cam_h: f32) -> IslandFrame {
         match mode {
             IslandMode::Idle => {
                 if expanded {
@@ -241,7 +271,12 @@ impl IslandMetrics {
             IslandMode::Volume | IslandMode::Battery => Self::pill(176.0, 196.0),
             IslandMode::Toast => Self::card(220.0, 268.0, 36.0, 3.3),
             IslandMode::Translate => Self::card(244.0, 340.0, 40.0, 4.1),
-            IslandMode::Camera => Self::card(256.0, 360.0, 44.0, 4.4),
+            IslandMode::Camera => Self::card(
+                cam_w.clamp(220.0, 960.0),
+                cam_h.clamp(160.0, 640.0),
+                40.0,
+                4.3,
+            ),
             IslandMode::LiveTranslate => Self::card(260.0, (live_h + 140.0).clamp(320.0, 620.0), 38.0, 4.1),
             IslandMode::Shelf => Self::card(248.0, 390.0, 40.0, 4.1),
             IslandMode::ClipboardHistory => Self::card(248.0, 408.0, 40.0, 4.1),

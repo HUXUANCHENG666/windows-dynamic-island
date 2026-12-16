@@ -7,10 +7,11 @@ use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFMediaSource, IMFSourceReader, MFCreateAttributes,
     MFCreateMediaType, MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources, MFShutdown,
     MFStartup, MFMediaType_Video, MFVideoFormat_RGB32, MFSTARTUP_NOSOCKET,
-    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_VERSION,
+    MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_MT_DEFAULT_STRIDE,
+    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
@@ -19,8 +20,18 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub const WM_APP_CAMERA_FRAME: u32 = 0x8000 + 48;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraDeviceInfo {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum CameraEvent {
+    Devices {
+        devices: Vec<CameraDeviceInfo>,
+        active_index: usize,
+    },
     Frame {
         width: u32,
         height: u32,
@@ -70,7 +81,7 @@ impl CameraService {
         next
     }
 
-    pub fn start(&mut self, frame_interval_ms: u32) {
+    pub fn start(&mut self, frame_interval_ms: u32, device_id: Option<String>, prefer_hd: bool) {
         self.stop();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop_flag = Some(stop.clone());
@@ -84,7 +95,15 @@ impl CameraService {
         self.worker = std::thread::Builder::new()
             .name("island-camera".into())
             .spawn(move || {
-                if let Err(err) = run_camera_loop(HWND(hwnd_raw as *mut _), stop.clone(), mirror, interval, &tx) {
+                if let Err(err) = run_camera_loop(
+                    HWND(hwnd_raw as *mut _),
+                    stop.clone(),
+                    mirror,
+                    interval,
+                    device_id.as_deref(),
+                    prefer_hd,
+                    &tx,
+                ) {
                     if !stop.load(Ordering::Relaxed) {
                         let _ = tx.send(CameraEvent::Error(err));
                         unsafe {
@@ -118,13 +137,15 @@ fn run_camera_loop(
     stop: Arc<AtomicBool>,
     mirror: Arc<AtomicBool>,
     min_interval: Duration,
+    preferred_id: Option<&str>,
+    prefer_hd: bool,
     tx: &Sender<CameraEvent>,
 ) -> Result<(), String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|_| "无法初始化 Media Foundation 摄像头子系统".to_string())?;
     }
-    let res = run_camera_inner(hwnd, &stop, &mirror, min_interval, tx);
+    let res = run_camera_inner(hwnd, &stop, &mirror, min_interval, preferred_id, prefer_hd, tx);
     unsafe {
         let _ = MFShutdown();
         CoUninitialize();
@@ -132,11 +153,26 @@ fn run_camera_loop(
     res
 }
 
+unsafe fn read_mf_string(activate: &IMFActivate, key: &windows::core::GUID) -> Option<String> {
+    let len = activate.GetStringLength(key).ok()? as usize;
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len + 1];
+    let mut written = 0u32;
+    activate.GetString(key, &mut buf, Some(&mut written)).ok()?;
+    let end = (written as usize).min(buf.len());
+    let s = String::from_utf16_lossy(&buf[..end]).trim_end_matches('\0').trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
 fn run_camera_inner(
     hwnd: HWND,
     stop: &AtomicBool,
     mirror: &AtomicBool,
     min_interval: Duration,
+    preferred_id: Option<&str>,
+    prefer_hd: bool,
     tx: &Sender<CameraEvent>,
 ) -> Result<(), String> {
     unsafe {
@@ -158,22 +194,52 @@ fn run_camera_inner(
             if !devices_ptr.is_null() {
                 CoTaskMemFree(Some(devices_ptr as *const _));
             }
+            let _ = tx.send(CameraEvent::Devices {
+                devices: Vec::new(),
+                active_index: 0,
+            });
+            let _ = PostMessageW(hwnd, WM_APP_CAMERA_FRAME, WPARAM(0), LPARAM(0));
             return Err("没有找到可用摄像头".into());
         }
 
         let devices_slice = std::slice::from_raw_parts_mut(devices_ptr, count as usize);
-        let first = devices_slice[0].take();
-        for d in devices_slice.iter_mut() {
-            let _ = d.take();
+        let mut infos = Vec::with_capacity(count as usize);
+        let mut activates: Vec<Option<IMFActivate>> = Vec::with_capacity(count as usize);
+        for (i, slot) in devices_slice.iter_mut().enumerate() {
+            if let Some(act) = slot.take() {
+                let name = read_mf_string(&act, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)
+                    .unwrap_or_else(|| format!("摄像头 {}", i + 1));
+                let id = read_mf_string(&act, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK)
+                    .unwrap_or_else(|| format!("cam-{i}"));
+                infos.push(CameraDeviceInfo { id, name });
+                activates.push(Some(act));
+            }
         }
         CoTaskMemFree(Some(devices_ptr as *const _));
 
-        let Some(activate) = first else {
+        if infos.is_empty() {
+            return Err("没有找到可用摄像头".into());
+        }
+
+        let active_index = preferred_id
+            .and_then(|pref| infos.iter().position(|d| d.id.eq_ignore_ascii_case(pref)))
+            .unwrap_or(0);
+
+        let _ = tx.send(CameraEvent::Devices {
+            devices: infos.clone(),
+            active_index,
+        });
+        let _ = PostMessageW(hwnd, WM_APP_CAMERA_FRAME, WPARAM(0), LPARAM(0));
+
+        let Some(activate) = activates[active_index].take() else {
             return Err("没有找到可用摄像头".into());
         };
+        drop(activates);
+
+        let cam_name = infos[active_index].name.clone();
         let source: IMFMediaSource = activate
             .ActivateObject()
-            .map_err(|_| "无法打开摄像头（可能被其他应用占用或缺少权限）".to_string())?;
+            .map_err(|_| format!("无法打开「{cam_name}」（可能被占用或缺少权限）"))?;
 
         let mut r_attrs: Option<IMFAttributes> = None;
         MFCreateAttributes(&mut r_attrs, 1).map_err(|_| "创建摄像头读取器属性失败".to_string())?;
@@ -181,12 +247,17 @@ fn run_camera_inner(
         let _ = r_attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
 
         let reader: IMFSourceReader = MFCreateSourceReaderFromMediaSource(&source, &r_attrs)
-            .map_err(|_| "无法创建摄像头视频流读取器".to_string())?;
+            .map_err(|_| format!("无法创建「{cam_name}」视频流读取器"))?;
 
         let stream_idx = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
-        // Pick a modest low-power resolution (<= 640x480) if supported before switching output to RGB32.
-        let mut best_pixels = u32::MAX;
+        // Pick a crisp yet low-power resolution: <= 640x480 on Eco, up to 1280x720 when larger / non-Eco.
+        let (max_w, max_h, target_px) = if prefer_hd {
+            (1280u32, 720u32, 960 * 540)
+        } else {
+            (640u32, 480u32, 640 * 360)
+        };
+        let mut best_score = u64::MAX;
         let mut best_mt = None;
         let mut idx = 0u32;
         while let Ok(mt) = reader.GetNativeMediaType(stream_idx, idx) {
@@ -194,10 +265,11 @@ fn run_camera_inner(
             if let Ok(packed) = mt.GetUINT64(&MF_MT_FRAME_SIZE) {
                 let w = (packed >> 32) as u32;
                 let h = (packed & 0xFFFF_FFFF) as u32;
-                if w >= 320 && h >= 180 && w <= 640 && h <= 480 {
-                    let px = w * h;
-                    if px < best_pixels {
-                        best_pixels = px;
+                if w >= 320 && h >= 180 && w <= max_w && h <= max_h {
+                    let px = (w as u64) * (h as u64);
+                    let score = px.abs_diff(target_px as u64);
+                    if score < best_score {
+                        best_score = score;
                         best_mt = Some(mt);
                     }
                 }

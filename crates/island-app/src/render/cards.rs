@@ -1,6 +1,7 @@
 use crate::platform::monitors::MonitorDesc;
 use crate::render::dcomp::Compositor;
 use crate::services::audio::VolumeReading;
+use crate::services::camera_svc::CameraDeviceInfo;
 use crate::services::live_translate_svc::LivePhase;
 use crate::services::power_svc::PowerAnnouncement;
 use island_core::clipboard::ClipboardEntry;
@@ -106,7 +107,9 @@ pub enum UiAction {
     PasteEditField(EditField),
     SaveTranslateApi,
     // Camera PiP
+    CameraSwitchNext,
     CameraToggleMirror,
+    CameraResizeGrip,
     CameraClose,
 }
 
@@ -185,6 +188,8 @@ pub struct RenderSnapshot<'a> {
     pub camera_bitmap: Option<&'a ID2D1Bitmap>,
     pub camera_status: &'a str,
     pub camera_mirrored: bool,
+    pub camera_devices: &'a [CameraDeviceInfo],
+    pub camera_active_index: usize,
 }
 
 pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Vec<HitRegion>) {
@@ -1447,11 +1452,143 @@ fn draw_camera_card(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, h
         draw_text(comp, snap.camera_status, frame_r.inset(16.0), &comp.formats.body_center, (226, 236, 248, 240));
     }
 
-    // Floating Apple glass controls at top-right: LIVE indicator + Mirror + Close
-    fill_circle(comp, p.x + 22.0, p.y + 24.0, 4.2, (52, 211, 153, 245));
-    let mirror_lbl = if snap.camera_mirrored { "镜像:开" } else { "镜像:关" };
-    draw_button(comp, snap, RectF::new(p.right() - 134.0, p.y + 14.0, 64.0, 28.0), 14.0, mirror_lbl, false, true, UiAction::CameraToggleMirror, hits);
-    draw_button(comp, snap, RectF::new(p.right() - 64.0, p.y + 14.0, 48.0, 28.0), 14.0, "关闭", false, true, UiAction::CameraClose, hits);
+    // Floating Apple glass controls (top edge normally; bottom edge when docked at screen bottom so top resize grip is unobstructed)
+    let bottom_docked = matches!(
+        snap.current_anchor,
+        DockAnchor::BottomLeft | DockAnchor::BottomCenter | DockAnchor::BottomRight
+    );
+    let ctrl_y = if bottom_docked { p.bottom() - 40.0 } else { p.y + 12.0 };
+    let compact = p.w < 305.0;
+
+    let close_w = if compact { 32.0 } else { 46.0 };
+    let close_lbl = if compact { "×" } else { "关闭" };
+    let mirror_w = if compact { 44.0 } else { 62.0 };
+    let mirror_lbl = if compact {
+        if snap.camera_mirrored { "镜像" } else { "正向" }
+    } else if snap.camera_mirrored {
+        "镜像:开"
+    } else {
+        "镜像:关"
+    };
+
+    let mut rx = p.right() - 12.0;
+    let close_r = RectF::new(rx - close_w, ctrl_y, close_w, 28.0);
+    draw_button(comp, snap, close_r, 14.0, close_lbl, false, true, UiAction::CameraClose, hits);
+    rx = close_r.x - 5.0;
+
+    let mirror_r = RectF::new(rx - mirror_w, ctrl_y, mirror_w, 28.0);
+    draw_button(comp, snap, mirror_r, 14.0, mirror_lbl, false, true, UiAction::CameraToggleMirror, hits);
+    rx = mirror_r.x - 5.0;
+
+    let cam_count = snap.camera_devices.len();
+    if cam_count > 1 || p.w >= 260.0 {
+        let switch_lbl = if cam_count > 1 {
+            if compact {
+                format!("{}/{}", (snap.camera_active_index + 1).min(cam_count), cam_count)
+            } else {
+                format!("镜头 {}/{}", (snap.camera_active_index + 1).min(cam_count), cam_count)
+            }
+        } else {
+            "切镜头".to_string()
+        };
+        let switch_w = if cam_count > 1 {
+            if compact { 40.0 } else { 68.0 }
+        } else {
+            54.0
+        };
+        if rx - switch_w >= p.x + 28.0 {
+            let switch_r = RectF::new(rx - switch_w, ctrl_y, switch_w, 28.0);
+            draw_button(
+                comp,
+                snap,
+                switch_r,
+                14.0,
+                &switch_lbl,
+                cam_count > 1,
+                true,
+                UiAction::CameraSwitchNext,
+                hits,
+            );
+            rx = switch_r.x - 6.0;
+        }
+    }
+
+    // Active camera LIVE badge + friendly name on left side of control bar
+    let badge_max_w = rx - (p.x + 12.0);
+    if badge_max_w >= 24.0 {
+        let active_name = snap
+            .camera_devices
+            .get(snap.camera_active_index)
+            .map(|d| d.name.as_str())
+            .unwrap_or("摄像头");
+        if badge_max_w >= 64.0 {
+            let est = estimate_text_width(active_name, 6.2, 11.2) + 28.0;
+            let bw = est.clamp(60.0_f32.min(badge_max_w), badge_max_w);
+            let badge = RectF::new(p.x + 12.0, ctrl_y + 1.0, bw, 26.0);
+            fill_pill(comp, badge, 13.0, true, false);
+            fill_circle(comp, badge.x + 11.0, badge.y + 13.0, 3.8, (52, 211, 153, 250));
+            draw_text(
+                comp,
+                active_name,
+                RectF::new(badge.x + 20.0, badge.y, (badge.w - 26.0).max(1.0), badge.h),
+                &comp.formats.micro,
+                (246, 250, 255, 245),
+            );
+        } else {
+            fill_circle(comp, p.x + 22.0, ctrl_y + 14.0, 4.2, (52, 211, 153, 250));
+        }
+    }
+
+    // Touch-friendly 32x32 drag-resize grip placed on the free corner away from the docked screen edge
+    let grip = match snap.current_anchor {
+        DockAnchor::TopRight | DockAnchor::RightCenter => RectF::new(p.x + 4.0, p.bottom() - 36.0, 32.0, 32.0),
+        DockAnchor::BottomRight => RectF::new(p.x + 4.0, p.y + 4.0, 32.0, 32.0),
+        DockAnchor::BottomLeft | DockAnchor::BottomCenter => RectF::new(p.right() - 36.0, p.y + 4.0, 32.0, 32.0),
+        _ => RectF::new(p.right() - 36.0, p.bottom() - 36.0, 32.0, 32.0),
+    };
+    let grip_hov = snap.hover_pt.map(|pt| grip.contains(pt.x, pt.y)).unwrap_or(false);
+    // Subtle dark pill backing so resize grip stays crisp over bright camera footage
+    let g_pill = grip.inset(4.0);
+    comp.set_rgba8(10, 14, 22, if grip_hov { 196 } else { 132 });
+    unsafe {
+        comp.d2d_ctx.FillRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: to_d2d(g_pill),
+                radiusX: 10.0,
+                radiusY: 10.0,
+            },
+            &comp.brush,
+        );
+    }
+    comp.set_rgba8(248, 252, 255, if grip_hov { 250 } else { 195 });
+    for k in 0..3 {
+        let off = k as f32 * 4.5;
+        let (p0, p1) = match snap.current_anchor {
+            DockAnchor::TopRight | DockAnchor::RightCenter => (
+                D2D_POINT_2F { x: g_pill.x + 5.0, y: g_pill.bottom() - 15.0 + off },
+                D2D_POINT_2F { x: g_pill.x + 15.0 - off, y: g_pill.bottom() - 5.0 },
+            ),
+            DockAnchor::BottomRight => (
+                D2D_POINT_2F { x: g_pill.x + 5.0, y: g_pill.y + 15.0 - off },
+                D2D_POINT_2F { x: g_pill.x + 15.0 - off, y: g_pill.y + 5.0 },
+            ),
+            DockAnchor::BottomLeft | DockAnchor::BottomCenter => (
+                D2D_POINT_2F { x: g_pill.right() - 15.0 + off, y: g_pill.y + 5.0 },
+                D2D_POINT_2F { x: g_pill.right() - 5.0, y: g_pill.y + 15.0 - off },
+            ),
+            _ => (
+                D2D_POINT_2F { x: g_pill.right() - 15.0 + off, y: g_pill.bottom() - 5.0 },
+                D2D_POINT_2F { x: g_pill.right() - 5.0, y: g_pill.bottom() - 15.0 + off },
+            ),
+        };
+        unsafe {
+            comp.d2d_ctx.DrawLine(p0, p1, &comp.brush, 1.5, None);
+        }
+    }
+    hits.push(HitRegion {
+        rect: grip,
+        action: UiAction::CameraResizeGrip,
+    });
 }
 
 fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
@@ -2443,6 +2580,11 @@ mod tests {
                             camera_bitmap: None,
                             camera_status: "正在开启摄像头…",
                             camera_mirrored: true,
+                            camera_devices: &[
+                                CameraDeviceInfo { id: "cam-0".into(), name: "Integrated Webcam".into() },
+                                CameraDeviceInfo { id: "cam-1".into(), name: "OBS Virtual Camera".into() },
+                            ],
+                            camera_active_index: 1,
                         };
                         render_island(&comp, &snap, &mut hits);
                         unsafe {

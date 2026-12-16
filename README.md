@@ -75,7 +75,7 @@
 - **按需翻译与摄像头画中画（未开启时 0 MB 内存、0% CPU）**：
   - **剪贴板翻译**：纯 Windows 原生 WinHTTP 实现 5 种接口源（MyMemory / OpenAI 兼容 / LibreTranslate / Azure F0 / DeepL），零第三方 HTTP/TLS 依赖；岛内「翻译」页支持直接点击输入、Ctrl+V 或右侧「粘贴」配置密钥并复用 v2 `settings.json`。
   - **实时系统音频字幕翻译**：WASAPI Loopback 系统内录 + 能量门限 VAD + 首次使用时按需下载离线语音模型（优先国内 `hf-mirror.com` 镜像，支持随时无崩溃取消）+ 按需动态加载 `runtimes/` 下的 `whisper.dll`（高画质优先 Vulkan GPU，均衡/省电优先 CPU），停止时立刻 `whisper_free` 释放全部模型内存；支持右下角手动拖拽调节字幕窗口大小。
-  - **原生摄像头画中画**：纯 Windows Media Foundation（`IMFSourceReader`）零额外依赖采集，等比居中裁切、支持镜像开关、按功耗档位自动限帧（Eco 15fps / 均衡 25fps / 高画质 30fps），关闭/切屏/隐身/全屏/退出时立刻释放摄像头硬件并熄灭指示灯。
+  - **原生摄像头画中画**：纯 Windows Media Foundation（`IMFSourceReader`）零额外依赖采集，支持**多摄像头一键热切换与设备记忆**、**四向自适应抓手手动拖拽调节画中画大小（220–960 × 160–640 DIP）**、等比居中裁切、镜像开关、按功耗档位自动限帧（Eco 15fps / 均衡 25fps / 高画质 30fps），关闭/切屏/隐身/全屏/退出时立刻释放摄像头硬件并熄灭指示灯。
 
 ---
 

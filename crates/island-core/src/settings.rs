@@ -178,6 +178,12 @@ fn default_live_w() -> f32 {
 fn default_live_h() -> f32 {
     260.0
 }
+fn default_camera_w() -> f32 {
+    396.0
+}
+fn default_camera_h() -> f32 {
+    256.0
+}
 
 /// JSON schema compatible with existing `%AppData%\DynamicIsland\settings.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,6 +213,12 @@ pub struct AppSettings {
     pub live_translate_width: f32,
     #[serde(default = "default_live_h")]
     pub live_translate_height: f32,
+    #[serde(default = "default_camera_w")]
+    pub camera_width: f32,
+    #[serde(default = "default_camera_h")]
+    pub camera_height: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_device_id: Option<String>,
     #[serde(default = "default_skin")]
     pub island_skin: String,
     #[serde(default = "default_perf")]
@@ -247,6 +259,9 @@ impl Default for AppSettings {
             translate_providers: BTreeMap::new(),
             live_translate_width: default_live_w(),
             live_translate_height: default_live_h(),
+            camera_width: default_camera_w(),
+            camera_height: default_camera_h(),
+            camera_device_id: None,
             island_skin: default_skin(),
             performance_mode: default_perf(),
             idle_capsule_style: default_idle_capsule(),
@@ -301,6 +316,8 @@ impl AppSettings {
         self.idle_capsule_style = self.idle_capsule().as_setting().to_string();
         self.live_translate_width = self.live_translate_width.clamp(380.0, 1120.0);
         self.live_translate_height = self.live_translate_height.clamp(150.0, 560.0);
+        self.camera_width = self.camera_width.clamp(220.0, 960.0);
+        self.camera_height = self.camera_height.clamp(160.0, 640.0);
         IdleToolsPolicy::normalize(self);
     }
 }

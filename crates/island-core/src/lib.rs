@@ -256,6 +256,23 @@ mod tests {
         assert!(api.validate().is_ok());
         assert_eq!(parsed.live_translate_width, 910.0);
         assert_eq!(parsed.live_translate_height, 200.0);
+        assert_eq!(parsed.camera_width, 396.0);
+        assert_eq!(parsed.camera_height, 256.0);
+
+        let cam_frame = IslandMetrics::frame_for_custom(
+            IslandMode::Camera,
+            true,
+            IslandOrientation::Horizontal,
+            IdleCapsuleStyle::Clock,
+            600.0,
+            260.0,
+            720.0,
+            440.0,
+        );
+        assert_eq!(cam_frame.width, 720.0);
+        assert_eq!(cam_frame.height, 440.0);
+        let (chw, chh) = IslandMetrics::host_dip_for_camera(IslandOrientation::Vertical, 720.0, 440.0);
+        assert!(chw >= 800.0 && chh >= 580.0);
 
         let mut dir = IslandDirector::new();
         dir.set_shelf(true);

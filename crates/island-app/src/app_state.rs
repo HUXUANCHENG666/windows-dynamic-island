@@ -9,7 +9,7 @@ use crate::platform::window::{update_hit_cache, HitTestCache};
 use crate::render::cards::{render_island, EditField, HitRegion, MenuTab, RenderSnapshot, UiAction};
 use crate::render::dcomp::Compositor;
 use crate::services::audio::{AudioService, VolumeReading};
-use crate::services::camera_svc::{CameraEvent, CameraService};
+use crate::services::camera_svc::{CameraDeviceInfo, CameraEvent, CameraService};
 use crate::services::clipboard_svc::{copy_files_to_clipboard, read_clipboard_text, set_clipboard_text};
 use crate::services::live_translate_svc::{LivePhase, LiveTranslateEvent, LiveTranslateService};
 use crate::services::media::{MediaCommand, MediaService};
@@ -137,6 +137,9 @@ pub struct AppState {
     // Camera PiP UI state
     camera_bitmap: Option<ID2D1Bitmap>,
     camera_status: String,
+    camera_devices: Vec<CameraDeviceInfo>,
+    camera_active_index: usize,
+    resizing_camera: Option<(POINT, f32, f32)>,
 
     menu_tab: MenuTab,
     scroll_offset: f32,
@@ -252,13 +255,15 @@ impl AppState {
         let init_frame = if director.show_as_dot() {
             IslandMetrics::STEALTH_DOT
         } else {
-            IslandMetrics::frame_for_live(
+            IslandMetrics::frame_for_custom(
                 director.mode,
                 director.expanded,
                 orientation,
                 settings.idle_capsule(),
                 settings.live_translate_width,
                 settings.live_translate_height,
+                settings.camera_width,
+                settings.camera_height,
             )
         };
 
@@ -337,6 +342,9 @@ impl AppState {
             saved_foreground_hwnd: HWND::default(),
             camera_bitmap: None,
             camera_status: String::new(),
+            camera_devices: Vec::new(),
+            camera_active_index: 0,
+            resizing_camera: None,
             menu_tab: MenuTab::Appearance,
             scroll_offset: 0.0,
             hits: Vec::with_capacity(64),
@@ -755,8 +763,15 @@ impl AppState {
     pub fn on_camera_event(&mut self) {
         let mut latest_frame: Option<(u32, u32, Vec<u8>)> = None;
         let mut latest_err: Option<String> = None;
+        let mut devices_upd: Option<(Vec<CameraDeviceInfo>, usize)> = None;
         while let Ok(ev) = self.camera_svc.rx.try_recv() {
             match ev {
+                CameraEvent::Devices {
+                    devices,
+                    active_index,
+                } => {
+                    devices_upd = Some((devices, active_index));
+                }
                 CameraEvent::Frame { width, height, bgra } => {
                     latest_frame = Some((width, height, bgra));
                     latest_err = None;
@@ -768,6 +783,17 @@ impl AppState {
         }
         if !self.camera_svc.is_running() || !self.director.camera_open {
             return;
+        }
+        if let Some((devices, active_idx)) = devices_upd {
+            self.camera_devices = devices;
+            self.camera_active_index = active_idx;
+            if let Some(dev) = self.camera_devices.get(active_idx) {
+                if self.settings.camera_device_id.as_deref() != Some(dev.id.as_str()) {
+                    self.settings.camera_device_id = Some(dev.id.clone());
+                    save_settings(&self.settings);
+                }
+            }
+            self.dirty = true;
         }
         if let Some((w, h, bgra)) = latest_frame {
             self.compositor
@@ -909,6 +935,37 @@ impl AppState {
         }
 
         let pt = self.client_px_to_dip(cx_px, cy_px);
+        if let Some((orig, start_w, start_h)) = self.resizing_camera {
+            let mut cur = POINT::default();
+            if unsafe { GetCursorPos(&mut cur).is_ok() } {
+                let scale = self.compositor.dpi_scale.max(0.5);
+                let dx = (cur.x - orig.x) as f32 / scale;
+                let dy = (cur.y - orig.y) as f32 / scale;
+                let (w_mult, h_mult) = match self.anchor {
+                    DockAnchor::TopCenter => (2.0, 1.0),
+                    DockAnchor::TopRight | DockAnchor::RightCenter => (-1.0, 1.0),
+                    DockAnchor::BottomCenter => (2.0, -1.0),
+                    DockAnchor::BottomLeft => (1.0, -1.0),
+                    DockAnchor::BottomRight => (-1.0, -1.0),
+                    _ => (1.0, 1.0),
+                };
+                let new_w = (start_w + dx * w_mult).clamp(220.0, 960.0);
+                let new_h = (start_h + dy * h_mult).clamp(160.0, 640.0);
+                self.settings.camera_width = new_w;
+                self.settings.camera_height = new_h;
+                self.sp_w.value = new_w;
+                self.sp_w.target = new_w;
+                self.sp_w.velocity = 0.0;
+                self.sp_h.value = new_h;
+                self.sp_h.target = new_h;
+                self.sp_h.velocity = 0.0;
+                if new_w + 48.0 > self.host_w_dip || new_h + 40.0 > self.host_h_dip {
+                    self.ensure_host_size_with_headroom(160.0, 100.0);
+                }
+                self.dirty = true;
+            }
+            return;
+        }
         if let Some((orig, start_w, start_h)) = self.resizing_live {
             let mut cur = POINT::default();
             if unsafe { GetCursorPos(&mut cur).is_ok() } {
@@ -970,7 +1027,11 @@ impl AppState {
     pub fn on_mouse_leave(&mut self) {
         self.tracking_mouse_leave = false;
         self.hover_pt = None;
-        if self.drag.is_armed() || self.seeking_bar.is_some() || self.resizing_live.is_some() {
+        if self.drag.is_armed()
+            || self.seeking_bar.is_some()
+            || self.resizing_live.is_some()
+            || self.resizing_camera.is_some()
+        {
             return;
         }
         let now = self.now_ms();
@@ -984,6 +1045,20 @@ impl AppState {
         self.pressed_pt = Some(pt);
 
         if let Some(hit) = self.find_hit(pt) {
+            if hit.action == UiAction::CameraResizeGrip {
+                let mut cur = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut cur) };
+                self.resizing_camera = Some((
+                    cur,
+                    self.settings.camera_width,
+                    self.settings.camera_height,
+                ));
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+                self.dirty = true;
+                return;
+            }
             if hit.action == UiAction::LiveResizeGrip {
                 let mut cur = POINT::default();
                 let _ = unsafe { GetCursorPos(&mut cur) };
@@ -1036,6 +1111,16 @@ impl AppState {
         let pt = self.client_px_to_dip(cx_px, cy_px);
         let kind = TouchPolicy::classify_extra_info(extra_info);
         self.pressed_pt = None;
+
+        if self.resizing_camera.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            save_settings(&self.settings);
+            self.ensure_host_size();
+            self.dirty = true;
+            return;
+        }
 
         if self.resizing_live.take().is_some() {
             unsafe {
@@ -1152,6 +1237,7 @@ impl AppState {
     pub fn on_capture_changed(&mut self) {
         self.drag.cancel_arm();
         self.resizing_live = None;
+        self.resizing_camera = None;
         self.seeking_bar = None;
         self.seeking_ratio = None;
         self.pressed_pt = None;
@@ -1581,12 +1667,30 @@ impl AppState {
                 self.end_text_edit(false);
                 self.save_api_draft();
             }
+            UiAction::CameraSwitchNext => {
+                if self.camera_devices.len() > 1 {
+                    let next_idx = (self.camera_active_index + 1) % self.camera_devices.len();
+                    let next = self.camera_devices[next_idx].clone();
+                    self.camera_active_index = next_idx;
+                    self.settings.camera_device_id = Some(next.id.clone());
+                    save_settings(&self.settings);
+                    self.camera_bitmap = None;
+                    self.camera_status = format!("正在切换至「{}」…", next.name);
+                    self.restart_camera_stream();
+                } else {
+                    self.camera_bitmap = None;
+                    self.camera_status = "正在扫描可用摄像头…".into();
+                    self.restart_camera_stream();
+                }
+            }
             UiAction::CameraToggleMirror => {
                 self.camera_svc.toggle_mirror();
             }
+            UiAction::CameraResizeGrip => {}
             UiAction::CameraClose => {
                 self.stop_camera();
                 self.director.set_camera(false);
+                self.ensure_host_size();
             }
         }
     }
@@ -1652,13 +1756,20 @@ impl AppState {
         self.end_text_edit(false);
         self.camera_bitmap = None;
         self.camera_status = "正在开启摄像头…".into();
+        self.director.set_camera(true);
+        self.ensure_host_size();
+        self.restart_camera_stream();
+    }
+
+    fn restart_camera_stream(&mut self) {
         let interval_ms = match self.power_budget.tier {
             EffectivePowerTier::Eco => 66,
             EffectivePowerTier::Balanced => 40,
             EffectivePowerTier::Quality => 33,
         };
-        self.director.set_camera(true);
-        self.camera_svc.start(interval_ms);
+        let prefer_hd = self.power_budget.tier != EffectivePowerTier::Eco || self.settings.camera_width > 520.0;
+        self.camera_svc
+            .start(interval_ms, self.settings.camera_device_id.clone(), prefer_hd);
     }
 
     fn stop_camera(&mut self) {
@@ -1790,14 +1901,21 @@ impl AppState {
 
     fn desired_host_dip(&self, extra_w: f32, extra_h: f32) -> (f32, f32) {
         let orient = self.anchor.orientation();
+        let max_w = (self.current_monitor.work.w as f32 / self.current_monitor.dpi_scale().max(0.5)).max(600.0);
+        let max_h = (self.current_monitor.work.h as f32 / self.current_monitor.dpi_scale().max(0.5)).max(420.0);
         if self.director.live_translate_open || self.director.mode == IslandMode::LiveTranslate {
             let (w, h) = IslandMetrics::host_dip_for(
                 orient,
                 self.settings.live_translate_width + extra_w,
                 self.settings.live_translate_height + extra_h,
             );
-            let max_w = (self.current_monitor.work.w as f32 / self.current_monitor.dpi_scale().max(0.5)).max(600.0);
-            let max_h = (self.current_monitor.work.h as f32 / self.current_monitor.dpi_scale().max(0.5)).max(420.0);
+            (w.min(max_w), h.min(max_h))
+        } else if self.director.camera_open || self.director.mode == IslandMode::Camera {
+            let (w, h) = IslandMetrics::host_dip_for_camera(
+                orient,
+                self.settings.camera_width + extra_w,
+                self.settings.camera_height + extra_h,
+            );
             (w.min(max_w), h.min(max_h))
         } else {
             IslandMetrics::host_dip(orient)
@@ -1933,7 +2051,9 @@ impl AppState {
             self.push_toast("专注完成", "倒计时已结束，休息一下吧");
         }
         if prev_mode != self.director.mode || prev_exp != self.director.expanded {
-            if prev_mode == IslandMode::LiveTranslate && self.director.mode != IslandMode::LiveTranslate {
+            if matches!(prev_mode, IslandMode::LiveTranslate | IslandMode::Camera)
+                && self.director.mode != prev_mode
+            {
                 self.ensure_host_size();
             }
             self.dirty = true;
@@ -1960,13 +2080,15 @@ impl AppState {
         let target_frame = if self.director.show_as_dot() {
             IslandMetrics::STEALTH_DOT
         } else {
-            IslandMetrics::frame_for_live(
+            IslandMetrics::frame_for_custom(
                 self.director.mode,
                 self.director.expanded,
                 orientation,
                 self.settings.idle_capsule(),
                 self.settings.live_translate_width,
                 self.settings.live_translate_height,
+                self.settings.camera_width,
+                self.settings.camera_height,
             )
         };
         self.sp_w.target = target_frame.width;
@@ -2208,6 +2330,8 @@ impl AppState {
             camera_bitmap: self.camera_bitmap.as_ref(),
             camera_status: &self.camera_status,
             camera_mirrored: self.camera_svc.is_mirrored(),
+            camera_devices: &self.camera_devices,
+            camera_active_index: self.camera_active_index,
         };
 
         render_island(&self.compositor, &snap, &mut self.hits);
