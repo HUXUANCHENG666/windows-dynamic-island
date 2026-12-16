@@ -17,6 +17,9 @@ pub struct IslandDirector {
     pub shelf_open: bool,
     pub clipboard_open: bool,
     pub quick_menu_open: bool,
+    pub translate_open: bool,
+    pub live_translate_open: bool,
+    pub camera_open: bool,
     pub touch_session: bool,
     pub prefer_idle_home: bool,
     pub file_drag_hover: bool,
@@ -45,6 +48,9 @@ impl IslandDirector {
             shelf_open: false,
             clipboard_open: false,
             quick_menu_open: false,
+            translate_open: false,
+            live_translate_open: false,
+            camera_open: false,
             touch_session: false,
             prefer_idle_home: false,
             file_drag_hover: false,
@@ -105,13 +111,22 @@ impl IslandDirector {
         best.map(|v| v.min(u32::MAX as u64) as u32)
     }
 
+    pub fn has_sticky_panel(&self) -> bool {
+        self.shelf_open
+            || self.clipboard_open
+            || self.quick_menu_open
+            || self.translate_open
+            || self.live_translate_open
+            || self.camera_open
+    }
+
     pub fn set_ambient(&mut self, ambient: AmbientKind) {
         let changed = self.ambient != ambient;
         self.ambient = ambient;
         if changed {
             self.prefer_idle_home = false;
         }
-        if self.notice.is_none() && !self.shelf_open && !self.clipboard_open && !self.quick_menu_open {
+        if self.notice.is_none() && !self.has_sticky_panel() {
             self.mode = self.effective_ambient_mode();
         }
     }
@@ -140,12 +155,7 @@ impl IslandDirector {
             return;
         }
         self.prefer_idle_home = false;
-        if self.notice.is_none()
-            && self.mode == IslandMode::Idle
-            && !self.shelf_open
-            && !self.clipboard_open
-            && !self.quick_menu_open
-        {
+        if self.notice.is_none() && self.mode == IslandMode::Idle && !self.has_sticky_panel() {
             self.mode = Self::map_ambient(self.ambient);
         }
     }
@@ -166,17 +176,104 @@ impl IslandDirector {
         }
         self.shelf_open = false;
         self.clipboard_open = false;
+        self.translate_open = false;
+        self.camera_open = false;
         self.touch_session = false;
-        self.mode = self.effective_ambient_mode();
+        if self.live_translate_open {
+            // Keep live translate state active unless explicitly closed, but collapse pill when occluded.
+            self.mode = IslandMode::LiveTranslate;
+        } else {
+            self.mode = self.effective_ambient_mode();
+        }
         self.expanded = false;
         self.expand_at_ms = None;
         self.collapse_at_ms = None;
     }
 
+    fn clear_panels(&mut self) {
+        self.shelf_open = false;
+        self.clipboard_open = false;
+        self.quick_menu_open = false;
+        self.translate_open = false;
+        self.live_translate_open = false;
+        self.camera_open = false;
+    }
+
+    pub fn set_translate(&mut self, open: bool) {
+        if open {
+            self.clear_panels();
+            self.translate_open = true;
+            self.notice = None;
+            self.mode = IslandMode::Translate;
+            self.expanded = true;
+            self.expand_at_ms = None;
+            self.collapse_at_ms = None;
+            return;
+        }
+        self.translate_open = false;
+        if self.mode != IslandMode::Translate {
+            return;
+        }
+        self.mode = self.effective_ambient_mode();
+        self.expand_at_ms = None;
+        if self.occluded || !self.pointer_inside || self.touch_session {
+            self.touch_session = false;
+            self.expanded = false;
+            self.collapse_at_ms = None;
+        }
+    }
+
+    pub fn set_live_translate(&mut self, open: bool) {
+        if open {
+            self.clear_panels();
+            self.live_translate_open = true;
+            self.notice = None;
+            self.mode = IslandMode::LiveTranslate;
+            self.expanded = true;
+            self.expand_at_ms = None;
+            self.collapse_at_ms = None;
+            return;
+        }
+        self.live_translate_open = false;
+        if self.mode != IslandMode::LiveTranslate {
+            return;
+        }
+        self.mode = self.effective_ambient_mode();
+        self.expand_at_ms = None;
+        if self.occluded || !self.pointer_inside || self.touch_session {
+            self.touch_session = false;
+            self.expanded = false;
+            self.collapse_at_ms = None;
+        }
+    }
+
+    pub fn set_camera(&mut self, open: bool) {
+        if open {
+            self.clear_panels();
+            self.camera_open = true;
+            self.notice = None;
+            self.mode = IslandMode::Camera;
+            self.expanded = true;
+            self.expand_at_ms = None;
+            self.collapse_at_ms = None;
+            return;
+        }
+        self.camera_open = false;
+        if self.mode != IslandMode::Camera {
+            return;
+        }
+        self.mode = self.effective_ambient_mode();
+        self.expand_at_ms = None;
+        if self.occluded || !self.pointer_inside || self.touch_session {
+            self.touch_session = false;
+            self.expanded = false;
+            self.collapse_at_ms = None;
+        }
+    }
+
     pub fn set_shelf(&mut self, open: bool) {
         if open {
-            self.clipboard_open = false;
-            self.quick_menu_open = false;
+            self.clear_panels();
             self.shelf_open = true;
             self.notice = None;
             self.mode = IslandMode::Shelf;
@@ -212,8 +309,7 @@ impl IslandDirector {
 
     pub fn set_clipboard_history(&mut self, open: bool) {
         if open {
-            self.shelf_open = false;
-            self.quick_menu_open = false;
+            self.clear_panels();
             self.clipboard_open = true;
             self.notice = None;
             self.mode = IslandMode::ClipboardHistory;
@@ -237,8 +333,7 @@ impl IslandDirector {
 
     pub fn set_quick_menu(&mut self, open: bool, collapse: bool) {
         if open {
-            self.shelf_open = false;
-            self.clipboard_open = false;
+            self.clear_panels();
             self.quick_menu_open = true;
             self.notice = None;
             self.mode = IslandMode::QuickMenu;
@@ -289,7 +384,14 @@ impl IslandDirector {
     pub fn pointer_exited(&mut self, now_ms: u64) {
         self.pointer_inside = false;
         self.expand_at_ms = None;
-        if self.quick_menu_open || self.shelf_open || self.file_drag_hover || !self.expanded {
+        if self.quick_menu_open
+            || self.shelf_open
+            || self.translate_open
+            || self.live_translate_open
+            || self.camera_open
+            || self.file_drag_hover
+            || !self.expanded
+        {
             self.collapse_at_ms = None;
             return;
         }
@@ -332,10 +434,8 @@ impl IslandDirector {
         self.pointer_inside = false;
         self.expand_at_ms = None;
         self.collapse_at_ms = None;
-        self.shelf_open = false;
+        self.clear_panels();
         self.file_drag_hover = false;
-        self.clipboard_open = false;
-        self.quick_menu_open = false;
         self.notice = None;
         self.mode = self.effective_ambient_mode();
         self.expanded = false;
@@ -379,7 +479,13 @@ impl IslandDirector {
             self.end_notice(now_ms);
         }
 
-        if self.shelf_open || self.quick_menu_open || self.file_drag_hover {
+        if self.shelf_open
+            || self.quick_menu_open
+            || self.translate_open
+            || self.live_translate_open
+            || self.camera_open
+            || self.file_drag_hover
+        {
             self.collapse_at_ms = None;
         }
 
@@ -413,6 +519,21 @@ impl IslandDirector {
         self.notice = None;
         if self.quick_menu_open {
             self.mode = IslandMode::QuickMenu;
+            self.expanded = true;
+            return;
+        }
+        if self.live_translate_open {
+            self.mode = IslandMode::LiveTranslate;
+            self.expanded = true;
+            return;
+        }
+        if self.camera_open {
+            self.mode = IslandMode::Camera;
+            self.expanded = true;
+            return;
+        }
+        if self.translate_open {
+            self.mode = IslandMode::Translate;
             self.expanded = true;
             return;
         }

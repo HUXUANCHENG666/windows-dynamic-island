@@ -1,17 +1,20 @@
 use crate::platform::monitors::MonitorDesc;
 use crate::render::dcomp::Compositor;
 use crate::services::audio::VolumeReading;
+use crate::services::live_translate_svc::LivePhase;
 use crate::services::power_svc::PowerAnnouncement;
 use island_core::clipboard::ClipboardEntry;
 use island_core::geometry::{PointF, RectF};
 use island_core::glow::EdgeGlowSample;
 use island_core::layout::{DockAnchor, IslandMode, IslandOrientation};
+use island_core::live_translate::CaptionEntry;
 use island_core::media::{format_media_time, NowPlaying, RgbColor};
 use island_core::power::{EffectivePowerTier, PerformanceProfile, PowerBudget, PowerEnvironment};
 use island_core::settings::{AppSettings, IdleCapsuleStyle, IdleToolKind, IslandSkin};
 use island_core::shelf::{ShelfItem, ShelfStore};
 use island_core::stats::{format_compact_capsule, format_detailed_bar, SystemSnapshot};
 use island_core::timer::{IslandTimer, TimerMode};
+use island_core::translation::{TranslateApiKind, TranslateApiOptions, TranslateDirection};
 use std::mem::ManuallyDrop;
 use windows::core::Interface;
 use windows::Foundation::Numerics::Matrix3x2;
@@ -28,8 +31,17 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 pub enum MenuTab {
     Appearance,
     Tools,
+    Translate,
     Privacy,
     Power,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditField {
+    ApiUrl,
+    ApiModel,
+    ApiKey,
+    ApiRegion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +86,28 @@ pub enum UiAction {
     ClipboardClear,
     ClipboardClose,
     ClipboardCopy(u64),
+    ClipboardTranslate(u64),
     ClipboardRemove(u64),
+    // Translation & Live Translate
+    TranslateConfirm,
+    TranslateCopyResult,
+    TranslateCycleDirection,
+    TranslateClose,
+    TranslateCurrentClipboard,
+    LiveToggle,
+    LiveStopOrCancel,
+    LiveClearCaptions,
+    LiveSetSourceLang(String),
+    LiveSetTargetLang(String),
+    LiveResizeGrip,
+    SetTranslateDirection(TranslateDirection),
+    SelectTranslateApi(TranslateApiKind),
+    FocusEditField(EditField),
+    PasteEditField(EditField),
+    SaveTranslateApi,
+    // Camera PiP
+    CameraToggleMirror,
+    CameraClose,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +164,27 @@ pub struct RenderSnapshot<'a> {
     pub power_budget: PowerBudget,
     pub working_set_mb: f32,
     pub seeking_ratio: Option<f32>,
+    // Clipboard Translation state
+    pub tr_source: &'a str,
+    pub tr_result: Option<&'a str>,
+    pub tr_error: Option<&'a str>,
+    pub tr_busy: bool,
+    pub tr_invited: bool,
+    pub tr_direction: TranslateDirection,
+    // Live Audio Translate state
+    pub live_phase: LivePhase,
+    pub live_status: &'a str,
+    pub live_progress: Option<f32>,
+    pub live_can_cancel: bool,
+    pub live_captions: &'a [CaptionEntry],
+    // Inline Translate API config editor
+    pub api_draft: &'a TranslateApiOptions,
+    pub api_edit_field: Option<EditField>,
+    pub api_feedback: Option<&'a str>,
+    // Camera PiP state
+    pub camera_bitmap: Option<&'a ID2D1Bitmap>,
+    pub camera_status: &'a str,
+    pub camera_mirrored: bool,
 }
 
 pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Vec<HitRegion>) {
@@ -343,7 +397,7 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
             IslandMode::Timer => draw_compact_timer(comp, snap),
             _ => {}
         }
-    } else if snap.expanded && snap.expand_alpha > 0.08 {
+    } else if snap.expanded && snap.expand_alpha > 0.08 && p.w >= 48.0 && p.h >= 36.0 {
         match snap.mode {
             IslandMode::Idle => draw_expanded_idle(comp, snap, glass, hits),
             IslandMode::Media => draw_expanded_media(comp, snap, glass, hits),
@@ -351,6 +405,9 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
             IslandMode::Volume => draw_volume_notice(comp, snap),
             IslandMode::Battery => draw_battery_notice(comp, snap),
             IslandMode::Toast => draw_toast_notice(comp, snap),
+            IslandMode::Translate => draw_translate_card(comp, snap, glass, hits),
+            IslandMode::LiveTranslate => draw_live_translate_card(comp, snap, glass, hits),
+            IslandMode::Camera => draw_camera_card(comp, snap, glass, hits),
             IslandMode::Shelf => draw_shelf(comp, snap, glass, hits),
             IslandMode::ClipboardHistory => draw_clipboard(comp, snap, glass, hits),
             IslandMode::QuickMenu => draw_quick_menu(comp, snap, glass, hits),
@@ -507,11 +564,17 @@ fn draw_expanded_idle(
         format_detailed_bar(snap.stats)
     };
     let est_w = estimate_text_width(&stats_text, 6.2, 11.5) + 24.0;
-    let badge_w = if vertical {
-        est_w.clamp(108.0, p.w - 64.0)
+    let max_badge = if vertical {
+        (p.w - 64.0).max(20.0)
     } else {
-        est_w.clamp(190.0, p.w - 110.0)
+        (p.w - 110.0).max(20.0)
     };
+    let min_badge = if vertical {
+        108.0_f32.min(max_badge)
+    } else {
+        190.0_f32.min(max_badge)
+    };
+    let badge_w = est_w.clamp(min_badge, max_badge);
     let badge_x = if vertical { p.x + 12.0 } else { p.x + (p.w - badge_w) * 0.5 };
     let badge_rect = RectF::new(badge_x, p.y + 16.0, badge_w, 23.0);
     fill_pill(comp, badge_rect, 11.5, glass, false);
@@ -562,17 +625,27 @@ fn draw_expanded_idle(
             draw_tool_pill(comp, snap, RectF::new(bx, by, btn_w, btn_h), kind, &label, glass, hits);
         }
     } else {
-        // Horizontal centered pill row with snug widths matching v2 WrapPanel look
-        let items: Vec<(IdleToolKind, String, f32)> = tools
+        // Horizontal centered pill row snugly fitting up to 6 visible tools on one crisp row (matching v2!)
+        let gap = if tools.len() >= 5 { 5.5 } else { 8.0 };
+        let pad_extra = if tools.len() >= 5 { 30.0 } else { 38.0 };
+        let mut items: Vec<(IdleToolKind, String, f32)> = tools
             .iter()
             .map(|&kind| {
                 let lbl = tool_chip_label(kind, snap);
-                let w = (estimate_text_width(&lbl, 7.2, 13.0) + 42.0).clamp(76.0, 118.0);
+                let w = (estimate_text_width(&lbl, 6.8, 12.2) + pad_extra).clamp(58.0, 108.0);
                 (kind, lbl, w)
             })
             .collect();
-        let total_w: f32 =
-            items.iter().map(|(_, _, w)| *w).sum::<f32>() + gap * (items.len().saturating_sub(1) as f32);
+        let avail = (p.w - 26.0).max(20.0);
+        let sum_w: f32 = items.iter().map(|(_, _, w)| *w).sum();
+        let gaps_w = gap * (items.len().saturating_sub(1) as f32);
+        if sum_w + gaps_w > avail && sum_w > 1.0 {
+            let scale = ((avail - gaps_w) / sum_w).clamp(0.5, 1.0);
+            for item in &mut items {
+                item.2 *= scale;
+            }
+        }
+        let total_w: f32 = items.iter().map(|(_, _, w)| *w).sum::<f32>() + gaps_w;
         let mut x = p.x + (p.w - total_w) * 0.5;
         let y = p.y + 134.0;
         for (kind, lbl, w) in items {
@@ -608,12 +681,15 @@ fn draw_tool_pill(
     draw_button_shell(comp, draw_rect, radius, false, hovered, pressed, glass);
 
     // Draw crisp small vector icon + text centered inside the pill
-    let icon_cx = draw_rect.x + 18.0;
+    let compact_icon = draw_rect.w < 72.0;
+    let icon_cx = draw_rect.x + if compact_icon { 14.0 } else { 17.5 };
     let icon_cy = draw_rect.y + draw_rect.h * 0.5;
     draw_tool_icon(comp, kind, icon_cx, icon_cy);
 
-    let text_rect = RectF::new(draw_rect.x + 28.0, draw_rect.y, draw_rect.w - 34.0, draw_rect.h);
-    draw_text(comp, label, text_rect, &comp.formats.body_center, (248, 251, 255, 250));
+    let text_x = draw_rect.x + if compact_icon { 23.0 } else { 27.0 };
+    let text_rect = RectF::new(text_x, draw_rect.y, (draw_rect.right() - text_x - 6.0).max(16.0), draw_rect.h);
+    let fmt = if compact_icon { &comp.formats.small_center } else { &comp.formats.body_center };
+    draw_text(comp, label, text_rect, fmt, (248, 251, 255, 250));
     hits.push(HitRegion {
         rect,
         action: UiAction::OpenTool(kind),
@@ -676,6 +752,70 @@ fn draw_tool_icon(comp: &Compositor, kind: IdleToolKind, cx: f32, cy: f32) {
                         radiusY: 2.0,
                     },
                     &comp.brush,
+                );
+            }
+            IdleToolKind::Camera => {
+                let body = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 5.6,
+                        top: cy - 3.4,
+                        right: cx + 5.6,
+                        bottom: cy + 4.4,
+                    },
+                    radiusX: 1.8,
+                    radiusY: 1.8,
+                };
+                d2d.DrawRoundedRectangle(&body, &comp.brush, 1.3, None);
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 2.2, y: cy - 4.8 },
+                    D2D_POINT_2F { x: cx + 2.2, y: cy - 4.8 },
+                    &comp.brush,
+                    1.5,
+                    None,
+                );
+                d2d.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: cx, y: cy + 0.5 },
+                        radiusX: 2.2,
+                        radiusY: 2.2,
+                    },
+                    &comp.brush,
+                    1.2,
+                    None,
+                );
+            }
+            IdleToolKind::Translate => {
+                let box_r = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 5.4,
+                        top: cy - 4.4,
+                        right: cx + 5.4,
+                        bottom: cy + 4.4,
+                    },
+                    radiusX: 1.8,
+                    radiusY: 1.8,
+                };
+                d2d.DrawRoundedRectangle(&box_r, &comp.brush, 1.3, None);
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 3.0, y: cy - 1.2 },
+                    D2D_POINT_2F { x: cx + 3.0, y: cy - 1.2 },
+                    &comp.brush,
+                    1.2,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx, y: cy - 2.8 },
+                    D2D_POINT_2F { x: cx, y: cy + 2.4 },
+                    &comp.brush,
+                    1.2,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 2.4, y: cy + 2.2 },
+                    D2D_POINT_2F { x: cx + 2.4, y: cy - 1.0 },
+                    &comp.brush,
+                    1.1,
+                    None,
                 );
             }
             IdleToolKind::Shelf => {
@@ -1062,6 +1202,258 @@ fn draw_toast_notice(comp: &Compositor, snap: &RenderSnapshot<'_>) {
     draw_text(comp, snap.toast_body, RectF::new(p.x + 22.0, p.y + 46.0, p.w - 44.0, p.h - 58.0), &comp.formats.body_wrap, (218, 228, 240, 238));
 }
 
+fn draw_translate_card(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
+    let p = snap.pill;
+    fill_circle(comp, p.x + 24.0, p.y + 28.0, 4.2, (56, 189, 248, 245));
+    let header_title = if snap.tr_invited { "检测到可翻译文本" } else { "剪贴板翻译" };
+    draw_text(comp, header_title, RectF::new(p.x + 35.0, p.y + 15.0, 150.0, 26.0), &comp.formats.title, (252, 254, 255, 255));
+
+    let close_r = RectF::new(p.right() - 68.0, p.y + 13.0, 52.0, 30.0);
+    draw_button(comp, snap, close_r, 15.0, "关闭", false, glass, UiAction::TranslateClose, hits);
+    let dir_r = RectF::new(close_r.x - 74.0, p.y + 13.0, 68.0, 30.0);
+    draw_button(comp, snap, dir_r, 15.0, snap.tr_direction.label(), false, glass, UiAction::TranslateCycleDirection, hits);
+
+    let body = RectF::new(p.x + 18.0, p.y + 52.0, (p.w - 36.0).max(0.0), (p.h - 102.0).max(0.0));
+    if body.w > 4.0 && body.h > 4.0 {
+        fill_pill(comp, body, 16.0, glass, false);
+        unsafe {
+            comp.d2d_ctx.PushAxisAlignedClip(&to_d2d(body), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        if snap.tr_invited {
+            draw_text(comp, snap.tr_source, body.inset(10.0), &comp.formats.body_wrap, (236, 244, 252, 244));
+        } else if snap.tr_busy {
+            draw_text(comp, "正在连接翻译接口…", body.inset(10.0), &comp.formats.body_center, (216, 232, 248, 236));
+        } else if let Some(err) = snap.tr_error {
+            draw_text(comp, err, body.inset(10.0), &comp.formats.body_wrap, (254, 198, 198, 245));
+        } else if let Some(res) = snap.tr_result {
+            draw_text(comp, snap.tr_source, RectF::new(body.x + 10.0, body.y + 6.0, (body.w - 20.0).max(1.0), 18.0), &comp.formats.micro, (186, 200, 218, 215));
+            draw_text(comp, res, RectF::new(body.x + 10.0, body.y + 24.0, (body.w - 20.0).max(1.0), (body.h - 30.0).max(20.0)), &comp.formats.body_wrap, (252, 254, 255, 255));
+        } else {
+            draw_text(comp, "请先复制文字，或点击下方「翻译剪贴板」", body.inset(10.0), &comp.formats.body_center, (210, 224, 238, 225));
+        }
+        unsafe {
+            comp.d2d_ctx.PopAxisAlignedClip();
+        }
+    }
+
+    let btn_y = p.bottom() - 42.0;
+    if snap.tr_invited {
+        draw_button(comp, snap, RectF::new(p.x + 18.0, btn_y, 118.0, 30.0), 15.0, "立即翻译", true, glass, UiAction::TranslateConfirm, hits);
+        draw_button(comp, snap, RectF::new(p.x + 144.0, btn_y, 108.0, 30.0), 15.0, "开启实时字幕", false, glass, UiAction::LiveToggle, hits);
+    } else {
+        if snap.tr_result.is_some() {
+            draw_button(comp, snap, RectF::new(p.x + 18.0, btn_y, 92.0, 30.0), 15.0, "复制译文", true, glass, UiAction::TranslateCopyResult, hits);
+        }
+        let next_x = if snap.tr_result.is_some() { p.x + 118.0 } else { p.x + 18.0 };
+        draw_button(comp, snap, RectF::new(next_x, btn_y, 98.0, 30.0), 15.0, "翻译剪贴板", false, glass, UiAction::TranslateCurrentClipboard, hits);
+        draw_button(comp, snap, RectF::new(p.right() - 118.0, btn_y, 100.0, 30.0), 15.0, "实时字幕", false, glass, UiAction::LiveToggle, hits);
+    }
+}
+
+fn draw_live_translate_card(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
+    let p = snap.pill;
+    let dot_col = match snap.live_phase {
+        LivePhase::Listening => (52, 211, 153, 250),
+        LivePhase::Recognizing => (56, 189, 248, 250),
+        LivePhase::Downloading | LivePhase::Loading => (251, 191, 36, 250),
+        LivePhase::Error => (248, 113, 113, 250),
+        LivePhase::Off => (148, 163, 184, 210),
+    };
+    fill_circle(comp, p.x + 22.0, p.y + 27.0, 4.2, dot_col);
+
+    // Header right buttons: [停止/取消] [清空] [语言]
+    let stop_lbl = if snap.live_can_cancel { "取消下载" } else { "关闭" };
+    let stop_w = if snap.live_can_cancel { 74.0 } else { 52.0 };
+    let stop_r = RectF::new(p.right() - 16.0 - stop_w, p.y + 12.0, stop_w, 30.0);
+    draw_danger_button(comp, snap, stop_r, stop_lbl, UiAction::LiveStopOrCancel, hits);
+
+    let mut rx = stop_r.x - 6.0;
+    if !snap.live_captions.is_empty() {
+        let clr = RectF::new(rx - 48.0, p.y + 12.0, 48.0, 30.0);
+        draw_button(comp, snap, clr, 15.0, "清空", false, glass, UiAction::LiveClearCaptions, hits);
+        rx = clr.x - 6.0;
+    }
+    let next_src = match snap.settings.live_source_language.as_str() {
+        "auto" => ("en", "源:自动"),
+        "en" => ("ja", "源:英"),
+        "ja" => ("ko", "源:日"),
+        "ko" => ("zh", "源:韩"),
+        _ => ("auto", "源:中"),
+    };
+    let lang_r = RectF::new(rx - 64.0, p.y + 12.0, 64.0, 30.0);
+    draw_button(comp, snap, lang_r, 15.0, next_src.1, false, glass, UiAction::LiveSetSourceLang(next_src.0.into()), hits);
+
+    let status_w = (lang_r.x - (p.x + 34.0) - 8.0).max(80.0);
+    draw_text(comp, snap.live_status, RectF::new(p.x + 34.0, p.y + 14.0, status_w, 26.0), &comp.formats.small, (238, 246, 255, 245));
+
+    let mut body_top = p.y + 50.0;
+    if let Some(prog) = snap.live_progress {
+        let bar = RectF::new(p.x + 18.0, body_top, p.w - 36.0, 6.0);
+        comp.set_rgba8(255, 255, 255, 48);
+        unsafe {
+            comp.d2d_ctx.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT { rect: to_d2d(bar), radiusX: 3.0, radiusY: 3.0 },
+                &comp.brush,
+            );
+        }
+        comp.set_rgba8(56, 189, 248, 245);
+        unsafe {
+            comp.d2d_ctx.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: to_d2d(RectF::new(bar.x, bar.y, (bar.w * prog.clamp(0.02, 1.0)).max(6.0), bar.h)),
+                    radiusX: 3.0,
+                    radiusY: 3.0,
+                },
+                &comp.brush,
+            );
+        }
+        body_top += 14.0;
+    }
+
+    let body = RectF::new(p.x + 16.0, body_top, (p.w - 32.0).max(0.0), (p.bottom() - body_top - 16.0).max(0.0));
+    if body.w > 4.0 && body.h > 4.0 {
+        fill_pill(comp, body, 16.0, glass, false);
+
+        unsafe {
+            comp.d2d_ctx.PushAxisAlignedClip(&to_d2d(body), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        if snap.live_captions.is_empty() {
+            let hint = match snap.live_phase {
+                LivePhase::Error => snap.live_status,
+                LivePhase::Downloading => "首次使用会自动下载约 181 MB 离线语音模型（优先国内镜像）",
+                LivePhase::Loading => "正在初始化离线识别引擎，请稍候…",
+                _ => "播放任意视频 / 会议 / 播客声音即可实时出字并翻译\n拖动右下角抓手可自由调整字幕窗口大小",
+            };
+            draw_text(comp, hint, body.inset(12.0), &comp.formats.body_center, (216, 228, 242, 232));
+        } else {
+            // Render captions bottom-aligned by default (auto-stick to newest), offset by scroll_offset
+            let row_h = 46.0;
+            let gap = 6.0;
+            let total_h = snap.live_captions.len() as f32 * (row_h + gap);
+            let base_scroll = (total_h - body.h + 12.0).max(0.0);
+            let eff_scroll = (base_scroll - snap.scroll_offset).clamp(0.0, base_scroll);
+            for (i, cap) in snap.live_captions.iter().enumerate() {
+                let y = body.y + 8.0 + i as f32 * (row_h + gap) - eff_scroll;
+                if y + row_h < body.y || y > body.bottom() {
+                    continue;
+                }
+                draw_text(
+                    comp,
+                    &cap.source,
+                    RectF::new(body.x + 12.0, y, (body.w - 24.0).max(1.0), 18.0),
+                    &comp.formats.small,
+                    (196, 210, 226, 220),
+                );
+                let tr_txt = cap.translation.as_deref().unwrap_or(if cap.is_final { "翻译中…" } else { "…" });
+                let tr_col = if cap.translation.is_some() { (254, 255, 255, 255) } else { (176, 198, 224, 200) };
+                draw_text(
+                    comp,
+                    tr_txt,
+                    RectF::new(body.x + 12.0, y + 18.0, (body.w - 24.0).max(1.0), 24.0),
+                    &comp.formats.title,
+                    tr_col,
+                );
+            }
+        }
+        unsafe {
+            comp.d2d_ctx.PopAxisAlignedClip();
+        }
+    }
+
+    // Bottom-right 32x32 touch-friendly drag-resize grip (matches v2 manual resize handle!)
+    let grip = RectF::new(p.right() - 34.0, p.bottom() - 34.0, 32.0, 32.0);
+    let grip_hov = snap.hover_pt.map(|pt| grip.contains(pt.x, pt.y)).unwrap_or(false);
+    comp.set_rgba8(245, 250, 255, if grip_hov { 235 } else { 135 });
+    for k in 0..3 {
+        let off = k as f32 * 5.0;
+        unsafe {
+            comp.d2d_ctx.DrawLine(
+                D2D_POINT_2F { x: p.right() - 18.0 + off, y: p.bottom() - 8.0 },
+                D2D_POINT_2F { x: p.right() - 8.0, y: p.bottom() - 18.0 + off },
+                &comp.brush,
+                1.5,
+                None,
+            );
+        }
+    }
+    hits.push(HitRegion {
+        rect: grip,
+        action: UiAction::LiveResizeGrip,
+    });
+}
+
+fn draw_camera_card(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
+    let p = snap.pill;
+    let frame_r = p.inset(6.0);
+    if frame_r.w <= 4.0 || frame_r.h <= 4.0 {
+        return;
+    }
+    let rr = D2D1_ROUNDED_RECT {
+        rect: to_d2d(frame_r),
+        radiusX: (snap.radius - 6.0).max(16.0),
+        radiusY: (snap.radius - 6.0).max(16.0),
+    };
+
+    if let Some(bmp) = snap.camera_bitmap {
+        let sz = unsafe { bmp.GetPixelSize() };
+        if sz.width > 0 && sz.height > 0 {
+            let bw = sz.width as f32;
+            let bh = sz.height as f32;
+            let src_aspect = bw / bh;
+            let dst_aspect = frame_r.w / frame_r.h.max(1.0);
+            // Aspect-preserving center crop (never stretches webcam image!)
+            let src_rect = if src_aspect > dst_aspect {
+                let crop_w = bh * dst_aspect;
+                let sx = (bw - crop_w) * 0.5;
+                D2D_RECT_F { left: sx, top: 0.0, right: sx + crop_w, bottom: bh }
+            } else {
+                let crop_h = bw / dst_aspect;
+                let sy = (bh - crop_h) * 0.5;
+                D2D_RECT_F { left: 0.0, top: sy, right: bw, bottom: sy + crop_h }
+            };
+
+            if let Some(geom) = unsafe {
+                comp.d2d_factory
+                    .CreateRoundedRectangleGeometry(&rr)
+                    .ok()
+                    .and_then(|g| g.cast::<ID2D1Geometry>().ok())
+            } {
+                let params = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: to_d2d(frame_r),
+                    geometricMask: ManuallyDrop::new(Some(geom)),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: 1.0,
+                    opacityBrush: ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                };
+                unsafe {
+                    comp.d2d_ctx.PushLayer(&params, None);
+                    let _ = ManuallyDrop::into_inner(params.geometricMask);
+                    comp.d2d_ctx.DrawBitmap(
+                        bmp,
+                        Some(&to_d2d(frame_r)),
+                        1.0,
+                        windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_LINEAR,
+                        Some(&src_rect),
+                        None,
+                    );
+                    comp.d2d_ctx.PopLayer();
+                }
+            }
+        }
+    } else {
+        fill_pill(comp, frame_r, (snap.radius - 6.0).max(16.0), glass, false);
+        draw_text(comp, snap.camera_status, frame_r.inset(16.0), &comp.formats.body_center, (226, 236, 248, 240));
+    }
+
+    // Floating Apple glass controls at top-right: LIVE indicator + Mirror + Close
+    fill_circle(comp, p.x + 22.0, p.y + 24.0, 4.2, (52, 211, 153, 245));
+    let mirror_lbl = if snap.camera_mirrored { "镜像:开" } else { "镜像:关" };
+    draw_button(comp, snap, RectF::new(p.right() - 134.0, p.y + 14.0, 64.0, 28.0), 14.0, mirror_lbl, false, true, UiAction::CameraToggleMirror, hits);
+    draw_button(comp, snap, RectF::new(p.right() - 64.0, p.y + 14.0, 48.0, 28.0), 14.0, "关闭", false, true, UiAction::CameraClose, hits);
+}
+
 fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
     let p = snap.pill;
     fill_circle(comp, p.x + 24.0, p.y + 28.0, 4.0, (99, 210, 255, 245));
@@ -1084,7 +1476,10 @@ fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &
         draw_button(comp, snap, copy_r, 15.0, "复制全部", true, glass, UiAction::ShelfCopyAll, hits);
     }
 
-    let body = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, p.h - 66.0);
+    let body = RectF::new(p.x + 16.0, p.y + 52.0, (p.w - 32.0).max(0.0), (p.h - 66.0).max(0.0));
+    if body.w <= 4.0 || body.h <= 4.0 {
+        return;
+    }
     if snap.shelf_items.is_empty() {
         fill_pill(comp, body, 18.0, glass, snap.file_drag_hover);
         let msg = if snap.file_drag_hover {
@@ -1135,7 +1530,10 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
         draw_button(comp, snap, RectF::new(p.right() - 126.0, p.y + 13.0, 52.0, 30.0), 15.0, "清空", false, glass, UiAction::ClipboardClear, hits);
     }
 
-    let body = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, p.h - 66.0);
+    let body = RectF::new(p.x + 16.0, p.y + 52.0, (p.w - 32.0).max(0.0), (p.h - 66.0).max(0.0));
+    if body.w <= 4.0 || body.h <= 4.0 {
+        return;
+    }
     if snap.clipboard_entries.is_empty() {
         fill_pill(comp, body, 18.0, glass, false);
         draw_text(comp, "暂无剪贴板记录\nCtrl+C 复制文字后会纯内存暂存在这里（绝不写日志）", body.inset(12.0), &comp.formats.body_center, (220, 232, 244, 230));
@@ -1155,9 +1553,10 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
         }
         let row = RectF::new(body.x, y, body.w, row_h);
         fill_pill(comp, row, 14.0, glass, false);
-        draw_text(comp, &entry.preview, RectF::new(row.x + 14.0, row.y + 4.0, row.w - 114.0, 20.0), &comp.formats.body, (248, 251, 255, 250));
+        draw_text(comp, &entry.preview, RectF::new(row.x + 14.0, row.y + 4.0, row.w - 150.0, 20.0), &comp.formats.body, (248, 251, 255, 250));
         let sub = format!("{} · {} 字", entry.time_label, entry.char_count);
-        draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 114.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
+        draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 150.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
+        draw_button(comp, snap, RectF::new(row.right() - 126.0, row.y + 7.0, 34.0, 30.0), 15.0, "译", false, glass, UiAction::ClipboardTranslate(entry.id), hits);
         draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 15.0, "复制", false, glass, UiAction::ClipboardCopy(entry.id), hits);
         draw_button(comp, snap, RectF::new(row.right() - 36.0, row.y + 7.0, 30.0, 30.0), 15.0, "×", false, glass, UiAction::ClipboardRemove(entry.id), hits);
     }
@@ -1175,22 +1574,26 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
     draw_danger_button(comp, snap, RectF::new(p.right() - 134.0, p.y + 13.0, 76.0, 32.0), "完全关闭", UiAction::ExitApp, hits);
     draw_button(comp, snap, RectF::new(p.right() - 50.0, p.y + 13.0, 32.0, 32.0), 16.0, "×", false, glass, UiAction::CloseMenu, hits);
 
-    // Full-pill 4-tab segmented control
+    // Full-pill 5-tab segmented control
     let tab_bar = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, 36.0);
     fill_pill(comp, tab_bar, 18.0, glass, false);
     let tabs = [
         (MenuTab::Appearance, "外观"),
         (MenuTab::Tools, "工具"),
+        (MenuTab::Translate, "翻译"),
         (MenuTab::Privacy, "隐私"),
         (MenuTab::Power, "功耗"),
     ];
-    let tw = (tab_bar.w - 10.0) / 4.0;
+    let tw = (tab_bar.w - 12.0) / 5.0;
     for (i, (tab, label)) in tabs.iter().enumerate() {
-        let r = RectF::new(tab_bar.x + 3.0 + i as f32 * (tw + 1.3), tab_bar.y + 3.0, tw, 30.0);
+        let r = RectF::new(tab_bar.x + 3.0 + i as f32 * (tw + 1.5), tab_bar.y + 3.0, tw, 30.0);
         draw_button(comp, snap, r, 15.0, label, snap.menu_tab == *tab, glass, UiAction::SwitchTab(*tab), hits);
     }
 
-    let body = RectF::new(p.x + 16.0, p.y + 96.0, p.w - 32.0, p.h - 110.0);
+    let body = RectF::new(p.x + 16.0, p.y + 96.0, (p.w - 32.0).max(0.0), (p.h - 110.0).max(0.0));
+    if body.w <= 4.0 || body.h <= 4.0 {
+        return;
+    }
     let mut y = body.y - snap.scroll_offset;
     unsafe {
         comp.d2d_ctx
@@ -1303,6 +1706,116 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                 y += 46.0;
             }
         }
+        MenuTab::Translate => {
+            let live_on = !matches!(snap.live_phase, LivePhase::Off | LivePhase::Error);
+            y = draw_section_label(comp, "实时系统音频翻译 & 剪贴板翻译", body, y);
+            y = draw_chip_row(comp, snap, body, y, glass, &[
+                (if live_on { "● 关闭实时字幕" } else { "▶ 开启实时字幕" }, live_on, UiAction::LiveToggle),
+                ("翻译当前剪贴板", false, UiAction::TranslateCurrentClipboard),
+            ], hits);
+
+            y = draw_section_label(comp, "实时翻译音源 / 目标语言", body, y);
+            let src = snap.settings.live_source_language.as_str();
+            let tgt = snap.settings.live_target_language.as_str();
+            y = draw_chip_row(comp, snap, body, y, glass, &[
+                ("自动", src == "auto", UiAction::LiveSetSourceLang("auto".into())),
+                ("英文", src == "en", UiAction::LiveSetSourceLang("en".into())),
+                ("日文", src == "ja", UiAction::LiveSetSourceLang("ja".into())),
+                ("韩文", src == "ko", UiAction::LiveSetSourceLang("ko".into())),
+                ("中文", src == "zh", UiAction::LiveSetSourceLang("zh".into())),
+                ("→ 简体中文", tgt != "en", UiAction::LiveSetTargetLang("zh-CN".into())),
+                ("→ English", tgt == "en", UiAction::LiveSetTargetLang("en".into())),
+            ], hits);
+
+            y = draw_section_label(comp, "剪贴板翻译方向", body, y);
+            let dir = TranslateDirection::parse(&snap.settings.translate_direction);
+            y = draw_chip_row(comp, snap, body, y, glass, &[
+                ("自动", dir == TranslateDirection::Auto, UiAction::SetTranslateDirection(TranslateDirection::Auto)),
+                ("英→中", dir == TranslateDirection::EnglishToChinese, UiAction::SetTranslateDirection(TranslateDirection::EnglishToChinese)),
+                ("日→中", dir == TranslateDirection::JapaneseToChinese, UiAction::SetTranslateDirection(TranslateDirection::JapaneseToChinese)),
+                ("中→英", dir == TranslateDirection::ChineseToEnglish, UiAction::SetTranslateDirection(TranslateDirection::ChineseToEnglish)),
+            ], hits);
+
+            y = draw_section_label(comp, "翻译接口源", body, y);
+            let api_kind = snap.api_draft.kind;
+            let api_chips: Vec<(&str, bool, UiAction)> = TranslateApiKind::ALL
+                .iter()
+                .map(|&k| (k.label(), k == api_kind, UiAction::SelectTranslateApi(k)))
+                .collect();
+            y = draw_chip_row(comp, snap, body, y, glass, &api_chips, hits);
+
+            if api_kind != TranslateApiKind::Default {
+                if matches!(api_kind, TranslateApiKind::Custom | TranslateApiKind::Libre) {
+                    y = draw_edit_row(
+                        comp,
+                        snap,
+                        body,
+                        y,
+                        glass,
+                        "接口地址",
+                        snap.api_draft.base_url.as_deref().unwrap_or(""),
+                        false,
+                        EditField::ApiUrl,
+                        hits,
+                    );
+                }
+                if api_kind == TranslateApiKind::Custom {
+                    y = draw_edit_row(
+                        comp,
+                        snap,
+                        body,
+                        y,
+                        glass,
+                        "模型名称",
+                        snap.api_draft.model.as_deref().unwrap_or(""),
+                        false,
+                        EditField::ApiModel,
+                        hits,
+                    );
+                }
+                y = draw_edit_row(
+                    comp,
+                    snap,
+                    body,
+                    y,
+                    glass,
+                    "API 密钥",
+                    snap.api_draft.api_key.as_deref().unwrap_or(""),
+                    true,
+                    EditField::ApiKey,
+                    hits,
+                );
+                if api_kind == TranslateApiKind::Azure {
+                    y = draw_edit_row(
+                        comp,
+                        snap,
+                        body,
+                        y,
+                        glass,
+                        "资源区域",
+                        snap.api_draft.region.as_deref().unwrap_or("global"),
+                        false,
+                        EditField::ApiRegion,
+                        hits,
+                    );
+                }
+                let save_r = RectF::new(body.x, y, 108.0, 32.0);
+                if save_r.bottom() >= body.y && save_r.y <= body.bottom() {
+                    draw_button(comp, snap, save_r, 16.0, "保存接口配置", true, glass, UiAction::SaveTranslateApi, hits);
+                    if let Some(fb) = snap.api_feedback {
+                        draw_text(comp, fb, RectF::new(save_r.right() + 10.0, y, body.w - 118.0, 32.0), &comp.formats.small, (168, 240, 214, 245));
+                    }
+                }
+            } else if y < body.bottom() {
+                draw_text(
+                    comp,
+                    "MyMemory 免密钥默认接口（匿名约 5000 字符/日）；如需高频实时翻译可切至 OpenAI 兼容 / DeepL / Azure。",
+                    RectF::new(body.x + 2.0, y, body.w - 4.0, 40.0),
+                    &comp.formats.body_wrap,
+                    (196, 210, 226, 224),
+                );
+            }
+        }
         MenuTab::Privacy => {
             y = draw_section_label(comp, "通知与隐身", body, y);
             y = draw_chip_row(comp, snap, body, y, glass, &[
@@ -1402,6 +1915,98 @@ fn draw_section_label(comp: &Compositor, text: &str, body: RectF, y: f32) -> f32
     y + 24.0
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_edit_row(
+    comp: &Compositor,
+    snap: &RenderSnapshot<'_>,
+    body: RectF,
+    y: f32,
+    glass: bool,
+    label: &str,
+    value: &str,
+    is_secret: bool,
+    field: EditField,
+    hits: &mut Vec<HitRegion>,
+) -> f32 {
+    let h = 34.0;
+    let row = RectF::new(body.x, y, body.w, h);
+    if row.bottom() >= body.y && row.y <= body.bottom() {
+        let label_w = 64.0;
+        let paste_w = 48.0;
+        let gap = 6.0;
+        draw_text(
+            comp,
+            label,
+            RectF::new(row.x + 2.0, row.y, label_w, h),
+            &comp.formats.small,
+            (210, 224, 238, 236),
+        );
+
+        let box_x = row.x + label_w + 4.0;
+        let box_w = (row.w - label_w - paste_w - gap - 4.0).max(80.0);
+        let box_r = RectF::new(box_x, row.y, box_w, h);
+        let focused = snap.api_edit_field == Some(field);
+        fill_pill(comp, box_r, 14.0, glass, focused);
+
+        let (display, col) = if focused {
+            let shown = tail_chars(value, 36);
+            (format!("{shown}|"), (252, 254, 255, 255))
+        } else if value.is_empty() {
+            ("点击输入或点右侧粘贴".to_string(), (168, 184, 204, 180))
+        } else if is_secret {
+            (mask_secret(value), (232, 240, 250, 238))
+        } else {
+            (value.to_string(), (242, 248, 255, 245))
+        };
+        draw_text(
+            comp,
+            &display,
+            RectF::new(box_r.x + 10.0, box_r.y, (box_r.w - 20.0).max(10.0), box_r.h),
+            &comp.formats.small,
+            col,
+        );
+        hits.push(HitRegion {
+            rect: box_r,
+            action: UiAction::FocusEditField(field),
+        });
+
+        let paste_r = RectF::new(box_r.right() + gap, row.y + 1.0, paste_w, h - 2.0);
+        draw_button(
+            comp,
+            snap,
+            paste_r,
+            15.0,
+            "粘贴",
+            false,
+            glass,
+            UiAction::PasteEditField(field),
+            hits,
+        );
+    }
+    y + h + 8.0
+}
+
+fn tail_chars(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        s.to_string()
+    } else {
+        let start = chars.len() - max_chars;
+        format!("…{}", chars[start..].iter().collect::<String>())
+    }
+}
+
+fn mask_secret(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= 8 {
+        "••••••••".to_string()
+    } else {
+        let head: String = chars[..3].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}••••••{tail}")
+    }
+}
+
 fn draw_chip_row(
     comp: &Compositor,
     snap: &RenderSnapshot<'_>,
@@ -1414,8 +2019,10 @@ fn draw_chip_row(
     let mut x = body.x;
     let h = 32.0;
     let gap = 6.0;
+    let max_w = body.w.max(24.0);
+    let min_w = 52.0_f32.min(max_w);
     for (label, active, action) in items {
-        let w = (estimate_text_width(label, 7.2, 13.0) + 24.0).clamp(52.0, body.w);
+        let w = (estimate_text_width(label, 7.2, 13.0) + 24.0).clamp(min_w, max_w);
         if x > body.x && x + w > body.right() + 0.5 {
             x = body.x;
             y += h + gap;
@@ -1438,6 +2045,9 @@ fn draw_button_shell(
     pressed: bool,
     glass: bool,
 ) -> (u8, u8, u8, u8) {
+    if draw_rect.w <= 1.0 || draw_rect.h <= 1.0 {
+        return (248, 251, 255, 250);
+    }
     let (fill, text_col) = if glass {
         if active {
             (
@@ -1551,6 +2161,9 @@ fn draw_danger_button(
 }
 
 fn fill_pill(comp: &Compositor, rect: RectF, radius: f32, glass: bool, highlight: bool) {
+    if rect.w <= 1.0 || rect.h <= 1.0 {
+        return;
+    }
     let rr = D2D1_ROUNDED_RECT {
         rect: to_d2d(rect),
         radiusX: radius,
@@ -1688,5 +2301,157 @@ fn to_d2d(r: RectF) -> D2D_RECT_F {
         top: r.y,
         right: r.right(),
         bottom: r.bottom(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::window::{create_host_window, destroy_host_window};
+    use island_core::geometry::PixelRect;
+    use island_core::settings::IdleToolsPolicy;
+
+    #[test]
+    fn render_all_modes_across_spring_transition_sizes_never_panics() {
+        let hwnd = create_host_window().expect("host window");
+        let comp = Compositor::new(hwnd, 600, 420, 1.0, PixelRect::new(0, 0, 1920, 1080))
+            .expect("compositor");
+
+        let mut settings = AppSettings::default();
+        let tool_slots = IdleToolsPolicy::normalize(&mut settings);
+        let visible_tools: Vec<IdleToolKind> = tool_slots.iter().map(|s| s.kind).collect();
+        let api_draft = TranslateApiOptions::read_from(&settings, Some(TranslateApiKind::Custom));
+        let media = NowPlaying::default();
+        let timer = IslandTimer::new();
+        let captions = [CaptionEntry {
+            utterance_id: 1,
+            source: "Hello world".into(),
+            translation: Some("你好世界".into()),
+            is_final: true,
+        }];
+
+        let modes = [
+            IslandMode::Idle,
+            IslandMode::Media,
+            IslandMode::Timer,
+            IslandMode::Volume,
+            IslandMode::Battery,
+            IslandMode::Toast,
+            IslandMode::Translate,
+            IslandMode::LiveTranslate,
+            IslandMode::Camera,
+            IslandMode::Shelf,
+            IslandMode::ClipboardHistory,
+            IslandMode::QuickMenu,
+        ];
+        let tabs = [
+            MenuTab::Appearance,
+            MenuTab::Tools,
+            MenuTab::Translate,
+            MenuTab::Privacy,
+            MenuTab::Power,
+        ];
+        // Includes tiny intermediate spring sizes (12x12, 60x36, 130x37, 220x37, 258x80, 299x120)
+        // that previously triggered `f32::clamp(190.0, p.w - 110.0)` panic on re-expand!
+        let sizes = [
+            (12.0, 12.0),
+            (60.0, 36.0),
+            (130.0, 37.0),
+            (220.0, 37.0),
+            (258.0, 80.0),
+            (299.0, 120.0),
+            (468.0, 198.0),
+            (548.0, 388.0),
+        ];
+
+        let mut hits = Vec::new();
+        for orient in [IslandOrientation::Horizontal, IslandOrientation::Vertical] {
+            for &(w, h) in &sizes {
+                for &mode in &modes {
+                    let tab_list: &[MenuTab] = if mode == IslandMode::QuickMenu { &tabs } else { &[MenuTab::Appearance] };
+                    for &tab in tab_list {
+                        let _ = comp.begin_frame((0, 0), RectF::new(10.0, 10.0, w, h), 18.0, 4.2, IslandSkin::Glass, 0.1, (-0.4, -0.8), 0.5);
+                        let snap = RenderSnapshot {
+                            pill: RectF::new(10.0, 10.0, w, h),
+                            radius: island_core::geometry::safe_radius(w, h, 42.0),
+                            corner_n: 4.2,
+                            mode,
+                            expanded: true,
+                            show_as_dot: false,
+                            orientation: orient,
+                            expand_alpha: 1.0,
+                            collapse_alpha: 0.0,
+                            skin: IslandSkin::Glass,
+                            gpu_shaded: false,
+                            ambient_color: RgbColor::DEFAULT_ACCENT,
+                            ambient_alpha: 0.5,
+                            edge_glow: island_core::glow::GlowPolicy::sample(
+                                island_core::glow::EdgeGlowKind::None,
+                                0.0,
+                                RgbColor::DEFAULT_ACCENT,
+                            ),
+                            hover_pt: None,
+                            pressed_pt: None,
+                            now_ms: 1000,
+                            now_unix_ms: 1000,
+                            clock_hm: "12:18",
+                            clock_date: "12月16日 星期三",
+                            stats: SystemSnapshot::default(),
+                            media: &media,
+                            art_bitmap: None,
+                            wave_phase: 0.0,
+                            audio_peak: 0.5,
+                            timer: &timer,
+                            volume: VolumeReading { percent: 50, muted: false },
+                            battery: None,
+                            toast_title: "提示",
+                            toast_body: "测试正文",
+                            shelf_items: &[],
+                            file_drag_hover: false,
+                            clipboard_entries: &[],
+                            scroll_offset: 0.0,
+                            menu_tab: tab,
+                            settings: &settings,
+                            visible_tools: &visible_tools,
+                            tool_slots: &tool_slots,
+                            startup_enabled: false,
+                            monitors: &[],
+                            current_anchor: DockAnchor::TopCenter,
+                            running_apps: &[],
+                            suggested_app: None,
+                            power_env: PowerEnvironment::default(),
+                            power_budget: island_core::power::PowerGovernor::resolve(
+                                PerformanceProfile::Auto,
+                                PowerEnvironment::default(),
+                            ),
+                            working_set_mb: 35.0,
+                            seeking_ratio: None,
+                            tr_source: "Hello",
+                            tr_result: Some("你好"),
+                            tr_error: None,
+                            tr_busy: false,
+                            tr_invited: false,
+                            tr_direction: TranslateDirection::Auto,
+                            live_phase: LivePhase::Listening,
+                            live_status: "正在监听系统声音…",
+                            live_progress: Some(0.5),
+                            live_can_cancel: false,
+                            live_captions: &captions,
+                            api_draft: &api_draft,
+                            api_edit_field: Some(EditField::ApiKey),
+                            api_feedback: Some("已保存"),
+                            camera_bitmap: None,
+                            camera_status: "正在开启摄像头…",
+                            camera_mirrored: true,
+                        };
+                        render_island(&comp, &snap, &mut hits);
+                        unsafe {
+                            let _ = comp.d2d_ctx.EndDraw(None, None);
+                        }
+                    }
+                }
+            }
+        }
+        destroy_host_window(hwnd);
     }
 }

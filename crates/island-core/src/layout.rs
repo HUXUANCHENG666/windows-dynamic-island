@@ -9,6 +9,9 @@ pub enum IslandMode {
     Battery,
     Timer,
     Toast,
+    Translate,
+    LiveTranslate,
+    Camera,
     Shelf,
     ClipboardHistory,
     QuickMenu,
@@ -126,9 +129,15 @@ impl IslandMetrics {
     };
 
     pub fn host_dip(orientation: IslandOrientation) -> (f32, f32) {
+        Self::host_dip_for(orientation, 600.0, 260.0)
+    }
+
+    pub fn host_dip_for(orientation: IslandOrientation, live_w: f32, live_h: f32) -> (f32, f32) {
+        let lw = live_w.clamp(380.0, 1120.0);
+        let lh = live_h.clamp(150.0, 560.0);
         match orientation {
-            IslandOrientation::Horizontal => (Self::WINDOW_W, Self::WINDOW_H),
-            IslandOrientation::Vertical => (Self::V_WINDOW_W, Self::V_WINDOW_H),
+            IslandOrientation::Horizontal => (Self::WINDOW_W.max(lw + 80.0), Self::WINDOW_H.max(lh + 64.0)),
+            IslandOrientation::Vertical => (Self::V_WINDOW_W, Self::V_WINDOW_H.max(lh + 180.0)),
         }
     }
 
@@ -138,13 +147,30 @@ impl IslandMetrics {
         orientation: IslandOrientation,
         idle_style: IdleCapsuleStyle,
     ) -> IslandFrame {
+        Self::frame_for_live(mode, expanded, orientation, idle_style, 600.0, 260.0)
+    }
+
+    pub fn frame_for_live(
+        mode: IslandMode,
+        expanded: bool,
+        orientation: IslandOrientation,
+        idle_style: IdleCapsuleStyle,
+        live_w: f32,
+        live_h: f32,
+    ) -> IslandFrame {
         match orientation {
-            IslandOrientation::Horizontal => Self::horizontal(mode, expanded, idle_style),
-            IslandOrientation::Vertical => Self::vertical(mode, expanded),
+            IslandOrientation::Horizontal => Self::horizontal(mode, expanded, idle_style, live_w, live_h),
+            IslandOrientation::Vertical => Self::vertical(mode, expanded, live_h),
         }
     }
 
-    fn horizontal(mode: IslandMode, expanded: bool, idle_style: IdleCapsuleStyle) -> IslandFrame {
+    fn horizontal(
+        mode: IslandMode,
+        expanded: bool,
+        idle_style: IdleCapsuleStyle,
+        live_w: f32,
+        live_h: f32,
+    ) -> IslandFrame {
         match mode {
             IslandMode::Idle => {
                 if expanded {
@@ -175,13 +201,21 @@ impl IslandMetrics {
             }
             IslandMode::Volume | IslandMode::Battery => Self::pill(316.0, 76.0),
             IslandMode::Toast => Self::card(400.0, 120.0, 40.0, 3.3),
+            IslandMode::Translate => Self::card(416.0, 184.0, 42.0, 4.1),
+            IslandMode::Camera => Self::card(396.0, 256.0, 46.0, 4.4),
+            IslandMode::LiveTranslate => Self::card(
+                live_w.clamp(380.0, 1120.0),
+                live_h.clamp(150.0, 560.0),
+                38.0,
+                4.1,
+            ),
             IslandMode::Shelf => Self::card(448.0, 246.0, 42.0, 4.1),
             IslandMode::ClipboardHistory => Self::card(440.0, 258.0, 42.0, 4.1),
-            IslandMode::QuickMenu => Self::card(540.0, 372.0, 38.0, 4.2),
+            IslandMode::QuickMenu => Self::card(548.0, 388.0, 38.0, 4.2),
         }
     }
 
-    fn vertical(mode: IslandMode, expanded: bool) -> IslandFrame {
+    fn vertical(mode: IslandMode, expanded: bool, live_h: f32) -> IslandFrame {
         match mode {
             IslandMode::Idle => {
                 if expanded {
@@ -206,9 +240,12 @@ impl IslandMetrics {
             }
             IslandMode::Volume | IslandMode::Battery => Self::pill(176.0, 196.0),
             IslandMode::Toast => Self::card(220.0, 268.0, 36.0, 3.3),
+            IslandMode::Translate => Self::card(244.0, 340.0, 40.0, 4.1),
+            IslandMode::Camera => Self::card(256.0, 360.0, 44.0, 4.4),
+            IslandMode::LiveTranslate => Self::card(260.0, (live_h + 140.0).clamp(320.0, 620.0), 38.0, 4.1),
             IslandMode::Shelf => Self::card(248.0, 390.0, 40.0, 4.1),
             IslandMode::ClipboardHistory => Self::card(248.0, 408.0, 40.0, 4.1),
-            IslandMode::QuickMenu => Self::card(340.0, 516.0, 38.0, 4.2),
+            IslandMode::QuickMenu => Self::card(348.0, 520.0, 38.0, 4.2),
         }
     }
 

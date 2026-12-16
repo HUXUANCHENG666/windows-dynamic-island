@@ -6,14 +6,17 @@ use crate::platform::occlusion::{
 };
 use crate::platform::startup::{is_startup_enabled, load_settings, save_settings, set_startup_enabled};
 use crate::platform::window::{update_hit_cache, HitTestCache};
-use crate::render::cards::{render_island, HitRegion, MenuTab, RenderSnapshot, UiAction};
+use crate::render::cards::{render_island, EditField, HitRegion, MenuTab, RenderSnapshot, UiAction};
 use crate::render::dcomp::Compositor;
 use crate::services::audio::{AudioService, VolumeReading};
+use crate::services::camera_svc::{CameraEvent, CameraService};
 use crate::services::clipboard_svc::{copy_files_to_clipboard, read_clipboard_text, set_clipboard_text};
+use crate::services::live_translate_svc::{LivePhase, LiveTranslateEvent, LiveTranslateService};
 use crate::services::media::{MediaCommand, MediaService};
 use crate::services::notifications::NotificationService;
 use crate::services::power_svc::{PowerAnnouncement, PowerService};
 use crate::services::sysmon::SystemMonitorService;
+use crate::services::translate_svc::TranslateService;
 use island_core::clipboard::ClipboardHistoryStore;
 use island_core::director::IslandDirector;
 use island_core::geometry::{build_squircle, hit_pill, safe_radius, snap_dip, PixelRect, PointF, RectF};
@@ -22,6 +25,7 @@ use island_core::layout::{
     pill_offset, place_window, recall_dock, remember_dock, AmbientKind, DockAnchor, IslandMetrics,
     IslandMode,
 };
+use island_core::live_translate::CaptionChain;
 use island_core::media::{NowPlaying, RgbColor};
 use island_core::power::{EffectivePowerTier, PowerBudget, PowerEnvironment, PowerGovernor};
 use island_core::settings::{
@@ -32,6 +36,9 @@ use island_core::shelf::ShelfStore;
 use island_core::spring::{collapse_fade, expand_fade, LiquidBounce, Spring, SpringConfig};
 use island_core::timer::{IslandTimer, TimerMode};
 use island_core::touch::{PointerKind, TouchPolicy, TouchSwipeAction};
+use island_core::translation::{
+    TranslateApiKind, TranslateApiOptions, TranslateDirection, TranslatePolicy,
+};
 use std::mem::size_of;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -42,10 +49,13 @@ use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEM
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LBUTTON,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RETURN, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_SHOWWINDOW,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_SHOWWINDOW,
+    WS_EX_NOACTIVATE,
 };
 
 pub struct AppState {
@@ -88,6 +98,9 @@ pub struct AppState {
     art_bitmap: Option<ID2D1Bitmap>,
     audio_peak: f32,
     notify_svc: NotificationService,
+    translate_svc: TranslateService,
+    live_svc: LiveTranslateService,
+    camera_svc: CameraService,
     drop_rx: Receiver<DropEvent>,
     _drop_reg: DropRegistration,
     _occlusion: OcclusionWatcher,
@@ -97,6 +110,33 @@ pub struct AppState {
     clipboard: ClipboardHistoryStore,
     toast_title: String,
     toast_body: String,
+
+    // Clipboard Translation UI state
+    tr_req_id: u64,
+    tr_source: String,
+    tr_result: Option<String>,
+    tr_error: Option<String>,
+    tr_busy: bool,
+    tr_invited: bool,
+    last_invite_text: Option<String>,
+
+    // Live Audio Translate UI state
+    live_phase: LivePhase,
+    live_status: String,
+    live_progress: Option<f32>,
+    live_can_cancel: bool,
+    captions: CaptionChain,
+    resizing_live: Option<(POINT, f32, f32)>,
+
+    // Inline API config editor state
+    api_draft: TranslateApiOptions,
+    api_edit_field: Option<EditField>,
+    api_feedback: Option<String>,
+    saved_foreground_hwnd: HWND,
+
+    // Camera PiP UI state
+    camera_bitmap: Option<ID2D1Bitmap>,
+    camera_status: String,
 
     menu_tab: MenuTab,
     scroll_offset: f32,
@@ -190,6 +230,9 @@ impl AppState {
         let audio = AudioService::start(hwnd, vol_tx);
         let media_svc = MediaService::start(hwnd, start_instant);
         let notify_svc = NotificationService::start(hwnd, settings.notification_center);
+        let translate_svc = TranslateService::start(hwnd);
+        let live_svc = LiveTranslateService::new(hwnd, translate_svc.shared_cache());
+        let camera_svc = CameraService::new(hwnd);
         let (drop_tx, drop_rx) = mpsc::channel();
         let drop_reg = DropRegistration::register(hwnd, drop_tx);
         let occlusion = OcclusionWatcher::start(hwnd);
@@ -209,11 +252,19 @@ impl AppState {
         let init_frame = if director.show_as_dot() {
             IslandMetrics::STEALTH_DOT
         } else {
-            IslandMetrics::frame_for(director.mode, director.expanded, orientation, settings.idle_capsule())
+            IslandMetrics::frame_for_live(
+                director.mode,
+                director.expanded,
+                orientation,
+                settings.idle_capsule(),
+                settings.live_translate_width,
+                settings.live_translate_height,
+            )
         };
 
         let tool_slots = IdleToolsPolicy::normalize(&mut settings);
         let visible_tools = tool_slots.iter().filter(|s| s.visible).map(|s| s.kind).collect();
+        let api_draft = TranslateApiOptions::read_from(&settings, None);
 
         let mut state = Self {
             hwnd,
@@ -256,6 +307,9 @@ impl AppState {
             art_bitmap: None,
             audio_peak: 0.5,
             notify_svc,
+            translate_svc,
+            live_svc,
+            camera_svc,
             drop_rx,
             _drop_reg: drop_reg,
             _occlusion: occlusion,
@@ -264,6 +318,25 @@ impl AppState {
             clipboard: ClipboardHistoryStore::default(),
             toast_title: String::new(),
             toast_body: String::new(),
+            tr_req_id: 0,
+            tr_source: String::new(),
+            tr_result: None,
+            tr_error: None,
+            tr_busy: false,
+            tr_invited: false,
+            last_invite_text: None,
+            live_phase: LivePhase::Off,
+            live_status: "实时翻译未开启".into(),
+            live_progress: None,
+            live_can_cancel: false,
+            captions: CaptionChain::default(),
+            resizing_live: None,
+            api_draft,
+            api_edit_field: None,
+            api_feedback: None,
+            saved_foreground_hwnd: HWND::default(),
+            camera_bitmap: None,
+            camera_status: String::new(),
             menu_tab: MenuTab::Appearance,
             scroll_offset: 0.0,
             hits: Vec::with_capacity(64),
@@ -490,6 +563,7 @@ impl AppState {
         clear_occlude_pending();
         if self.settings.stealth {
             self.director.set_occluded(true);
+            self.stop_camera();
             self.dirty = true;
             return;
         }
@@ -501,6 +575,9 @@ impl AppState {
         }
         let prev = self.director.occluded;
         self.director.set_occluded(chk.occluded);
+        if self.director.occluded {
+            self.stop_camera();
+        }
         if prev != self.director.occluded {
             self.dirty = true;
         }
@@ -592,7 +669,152 @@ impl AppState {
     pub fn on_clipboard_update(&mut self) {
         if let Some(text) = read_clipboard_text(self.hwnd) {
             self.refresh_clock();
-            if self.clipboard.record(&text, self.clock_hm.clone()) {
+            let recorded = self.clipboard.record(&text, self.clock_hm.clone());
+            if recorded {
+                if TranslatePolicy::should_invite(&text, self.last_invite_text.as_deref())
+                    && !self.director.occluded
+                    && !self.director.has_sticky_panel()
+                {
+                    self.last_invite_text = Some(text.clone());
+                    self.tr_source = text;
+                    self.tr_result = None;
+                    self.tr_error = None;
+                    self.tr_busy = false;
+                    self.tr_invited = true;
+                    let now = self.now_ms();
+                    self.director.push_notice(IslandMode::Translate, now, Some(5200));
+                }
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn on_translate_event(&mut self) {
+        let mut updated = false;
+        while let Ok(ev) = self.translate_svc.rx.try_recv() {
+            if ev.request_id != self.tr_req_id {
+                continue;
+            }
+            self.tr_busy = false;
+            self.tr_invited = false;
+            match ev.translated {
+                Ok(text) => {
+                    self.tr_result = Some(text);
+                    self.tr_error = None;
+                }
+                Err(err) => {
+                    self.tr_result = None;
+                    self.tr_error = Some(err);
+                }
+            }
+            updated = true;
+        }
+        if updated {
+            self.dirty = true;
+        }
+    }
+
+    pub fn on_live_translate_event(&mut self) {
+        let mut updated = false;
+        while let Ok(ev) = self.live_svc.rx.try_recv() {
+            if !self.live_svc.is_running() {
+                continue;
+            }
+            match ev {
+                LiveTranslateEvent::Status {
+                    phase,
+                    message,
+                    progress,
+                    can_cancel,
+                } => {
+                    self.live_phase = phase;
+                    self.live_status = message;
+                    self.live_progress = progress;
+                    self.live_can_cancel = can_cancel;
+                    updated = true;
+                }
+                LiveTranslateEvent::Transcript {
+                    utterance_id,
+                    text,
+                    is_final,
+                } => {
+                    self.captions.upsert_source(utterance_id, text, is_final);
+                    updated = true;
+                }
+                LiveTranslateEvent::Translation { utterance_id, text } => {
+                    self.captions.set_translation(utterance_id, text);
+                    updated = true;
+                }
+            }
+        }
+        if updated {
+            self.dirty = true;
+        }
+    }
+
+    pub fn on_camera_event(&mut self) {
+        let mut latest_frame: Option<(u32, u32, Vec<u8>)> = None;
+        let mut latest_err: Option<String> = None;
+        while let Ok(ev) = self.camera_svc.rx.try_recv() {
+            match ev {
+                CameraEvent::Frame { width, height, bgra } => {
+                    latest_frame = Some((width, height, bgra));
+                    latest_err = None;
+                }
+                CameraEvent::Error(e) => {
+                    latest_err = Some(e);
+                }
+            }
+        }
+        if !self.camera_svc.is_running() || !self.director.camera_open {
+            return;
+        }
+        if let Some((w, h, bgra)) = latest_frame {
+            self.compositor
+                .upload_bitmap_bgra(&mut self.camera_bitmap, w, h, &bgra);
+            self.camera_status.clear();
+            self.dirty = true;
+        } else if let Some(err) = latest_err {
+            self.camera_bitmap = None;
+            self.camera_status = err;
+            self.dirty = true;
+        }
+    }
+
+    pub fn on_char_input(&mut self, ch: char) {
+        let Some(field) = self.api_edit_field else {
+            return;
+        };
+        if ch < ' ' || ch == '\u{7f}' {
+            return;
+        }
+        let target = self.api_draft_field_mut(field);
+        if target.chars().count() < 512 {
+            target.push(ch);
+            self.api_feedback = None;
+            self.dirty = true;
+        }
+    }
+
+    pub fn on_key_down(&mut self, vk: u16) {
+        let Some(field) = self.api_edit_field else {
+            return;
+        };
+        if vk == VK_BACK.0 {
+            self.api_draft_field_mut(field).pop();
+            self.api_feedback = None;
+            self.dirty = true;
+        } else if vk == VK_RETURN.0 {
+            self.save_api_draft();
+            self.end_text_edit(true);
+            self.dirty = true;
+        } else if vk == VK_ESCAPE.0 {
+            self.end_text_edit(true);
+            self.dirty = true;
+        } else if vk == VK_V.0 {
+            let ctrl = unsafe { (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
+            if ctrl {
+                self.paste_into_edit_field(field);
                 self.dirty = true;
             }
         }
@@ -687,6 +909,33 @@ impl AppState {
         }
 
         let pt = self.client_px_to_dip(cx_px, cy_px);
+        if let Some((orig, start_w, start_h)) = self.resizing_live {
+            let mut cur = POINT::default();
+            if unsafe { GetCursorPos(&mut cur).is_ok() } {
+                let scale = self.compositor.dpi_scale.max(0.5);
+                let dx = (cur.x - orig.x) as f32 / scale;
+                let dy = (cur.y - orig.y) as f32 / scale;
+                let w_mult = match self.anchor {
+                    DockAnchor::TopCenter | DockAnchor::BottomCenter => 2.0,
+                    _ => 1.0,
+                };
+                let new_w = (start_w + dx * w_mult).clamp(380.0, 1120.0);
+                let new_h = (start_h + dy).clamp(150.0, 560.0);
+                self.settings.live_translate_width = new_w;
+                self.settings.live_translate_height = new_h;
+                self.sp_w.value = new_w;
+                self.sp_w.target = new_w;
+                self.sp_w.velocity = 0.0;
+                self.sp_h.value = new_h;
+                self.sp_h.target = new_h;
+                self.sp_h.velocity = 0.0;
+                if new_w + 48.0 > self.host_w_dip || new_h + 40.0 > self.host_h_dip {
+                    self.ensure_host_size_with_headroom(160.0, 96.0);
+                }
+                self.dirty = true;
+            }
+            return;
+        }
         if let Some(bar) = self.seeking_bar {
             let ratio = ((pt.x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
             self.seeking_ratio = Some(ratio);
@@ -721,7 +970,7 @@ impl AppState {
     pub fn on_mouse_leave(&mut self) {
         self.tracking_mouse_leave = false;
         self.hover_pt = None;
-        if self.drag.is_armed() || self.seeking_bar.is_some() {
+        if self.drag.is_armed() || self.seeking_bar.is_some() || self.resizing_live.is_some() {
             return;
         }
         let now = self.now_ms();
@@ -735,20 +984,41 @@ impl AppState {
         self.pressed_pt = Some(pt);
 
         if let Some(hit) = self.find_hit(pt) {
+            if hit.action == UiAction::LiveResizeGrip {
+                let mut cur = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut cur) };
+                self.resizing_live = Some((
+                    cur,
+                    self.settings.live_translate_width,
+                    self.settings.live_translate_height,
+                ));
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+                self.dirty = true;
+                return;
+            }
             if let UiAction::MediaSeekBar(bar) = hit.action {
                 let ratio = ((pt.x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
                 self.seeking_bar = Some(bar);
                 self.seeking_ratio = Some(ratio);
                 unsafe {
-                    windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(self.hwnd);
+                    SetCapture(self.hwnd);
                 }
                 self.dirty = true;
                 return;
+            }
+            if !matches!(
+                hit.action,
+                UiAction::FocusEditField(_) | UiAction::PasteEditField(_) | UiAction::SaveTranslateApi
+            ) {
+                self.end_text_edit(false);
             }
             self.pressed_action = Some(hit.action);
             self.dirty = true;
             return;
         }
+        self.end_text_edit(false);
 
         self.pressed_action = None;
         let allow_long_press = !self.director.quick_menu_open;
@@ -767,9 +1037,19 @@ impl AppState {
         let kind = TouchPolicy::classify_extra_info(extra_info);
         self.pressed_pt = None;
 
+        if self.resizing_live.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            save_settings(&self.settings);
+            self.ensure_host_size();
+            self.dirty = true;
+            return;
+        }
+
         if let Some(bar) = self.seeking_bar.take() {
             unsafe {
-                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                let _ = ReleaseCapture();
             }
             let ratio = ((pt.x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
             self.seeking_ratio = None;
@@ -855,8 +1135,14 @@ impl AppState {
 
     pub fn on_rbutton_up(&mut self) {
         self.drag.cancel_arm();
+        self.end_text_edit(true);
         if self.director.quick_menu_open {
-            self.director.set_quick_menu(false, true);
+            if self.live_svc.is_running() {
+                self.director.set_live_translate(true);
+                self.ensure_host_size();
+            } else {
+                self.director.set_quick_menu(false, true);
+            }
         } else {
             self.open_menu_tab(MenuTab::Appearance, false);
         }
@@ -865,6 +1151,7 @@ impl AppState {
 
     pub fn on_capture_changed(&mut self) {
         self.drag.cancel_arm();
+        self.resizing_live = None;
         self.seeking_bar = None;
         self.seeking_ratio = None;
         self.pressed_pt = None;
@@ -879,6 +1166,13 @@ impl AppState {
         match self.director.mode {
             IslandMode::QuickMenu | IslandMode::Shelf | IslandMode::ClipboardHistory => {
                 let step = if delta > 0 { -34.0 } else { 34.0 };
+                let max_scroll = self.max_scroll_for_mode();
+                self.scroll_offset = (self.scroll_offset + step).clamp(0.0, max_scroll);
+                self.dirty = true;
+            }
+            IslandMode::LiveTranslate => {
+                // LiveTranslate pins newest at bottom (scroll_offset = 0); scroll up looks back.
+                let step = if delta > 0 { 38.0 } else { -38.0 };
                 let max_scroll = self.max_scroll_for_mode();
                 self.scroll_offset = (self.scroll_offset + step).clamp(0.0, max_scroll);
                 self.dirty = true;
@@ -900,9 +1194,15 @@ impl AppState {
                 let content = self.clipboard.len() as f32 * 50.0;
                 (content - 175.0).max(0.0)
             }
+            IslandMode::LiveTranslate => {
+                let content = self.captions.entries().len() as f32 * 52.0;
+                let viewport = (self.settings.live_translate_height - 90.0).max(60.0);
+                (content - viewport).max(0.0)
+            }
             IslandMode::QuickMenu => match self.menu_tab {
                 MenuTab::Appearance => 130.0,
-                MenuTab::Tools => 40.0,
+                MenuTab::Tools => 110.0,
+                MenuTab::Translate => 260.0,
                 MenuTab::Privacy => 240.0,
                 MenuTab::Power => 40.0,
             },
@@ -919,8 +1219,14 @@ impl AppState {
     }
 
     fn open_menu_tab(&mut self, tab: MenuTab, from_touch: bool) {
+        self.stop_camera();
+        self.end_text_edit(false);
         self.menu_tab = tab;
         self.scroll_offset = 0.0;
+        if tab == MenuTab::Translate {
+            self.api_draft = TranslateApiOptions::read_from(&self.settings, None);
+            self.api_feedback = None;
+        }
         if tab == MenuTab::Privacy {
             self.running_apps = running_window_processes(&self.settings.hide_processes);
         }
@@ -931,6 +1237,7 @@ impl AppState {
             self.director.touch_session = true;
         }
         self.director.set_quick_menu(true, false);
+        self.ensure_host_size();
         self.ext_lbutton_was_down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
         self.ext_esc_was_down = false;
     }
@@ -939,16 +1246,31 @@ impl AppState {
         let unix = now_unix_ms();
         match action {
             UiAction::OpenMenu => self.open_menu_tab(MenuTab::Appearance, self.director.touch_session),
-            UiAction::CloseMenu => self.director.set_quick_menu(false, false),
+            UiAction::CloseMenu => {
+                self.end_text_edit(true);
+                if self.live_svc.is_running() {
+                    self.director.set_live_translate(true);
+                    self.ensure_host_size();
+                } else {
+                    self.director.set_quick_menu(false, false);
+                }
+            }
             UiAction::ExitApp => {
+                self.end_text_edit(false);
+                self.stop_camera();
+                self.live_svc.stop();
                 self.save_timer();
                 save_settings(&self.settings);
                 self.should_exit = true;
             }
             UiAction::SwitchTab(tab) => {
+                self.end_text_edit(false);
                 self.menu_tab = tab;
                 self.scroll_offset = 0.0;
-                if tab == MenuTab::Privacy {
+                if tab == MenuTab::Translate {
+                    self.api_draft = TranslateApiOptions::read_from(&self.settings, None);
+                    self.api_feedback = None;
+                } else if tab == MenuTab::Privacy {
                     self.running_apps = running_window_processes(&self.settings.hide_processes);
                 } else if tab == MenuTab::Power {
                     self.working_set_mb = read_working_set_mb();
@@ -991,9 +1313,11 @@ impl AppState {
                 self.apply_host_placement(true);
             }
             UiAction::OpenTool(kind) => {
+                self.end_text_edit(false);
                 self.director.set_quick_menu(false, false);
                 match kind {
                     IdleToolKind::Stopwatch => {
+                        self.stop_camera();
                         self.timer.set_mode(TimerMode::Stopwatch, unix);
                         self.timer.pinned = true;
                         self.save_timer();
@@ -1003,6 +1327,7 @@ impl AppState {
                         self.director.expanded = true;
                     }
                     IdleToolKind::Focus => {
+                        self.stop_camera();
                         self.timer.set_mode(TimerMode::Countdown, unix);
                         self.timer.pinned = true;
                         self.save_timer();
@@ -1011,11 +1336,25 @@ impl AppState {
                         self.director.mode = IslandMode::Timer;
                         self.director.expanded = true;
                     }
+                    IdleToolKind::Camera => {
+                        self.start_camera();
+                    }
+                    IdleToolKind::Translate => {
+                        self.stop_camera();
+                        if self.live_svc.is_running() {
+                            self.director.set_live_translate(true);
+                            self.ensure_host_size();
+                        } else {
+                            self.start_live_translate();
+                        }
+                    }
                     IdleToolKind::Shelf => {
+                        self.stop_camera();
                         self.scroll_offset = 0.0;
                         self.director.set_shelf(true);
                     }
                     IdleToolKind::Clipboard => {
+                        self.stop_camera();
                         self.scroll_offset = 0.0;
                         self.director.set_clipboard_history(true);
                     }
@@ -1046,6 +1385,8 @@ impl AppState {
                 self.settings.stealth = !self.settings.stealth;
                 save_settings(&self.settings);
                 if self.settings.stealth {
+                    self.end_text_edit(false);
+                    self.stop_camera();
                     self.director.set_quick_menu(false, true);
                     self.director.set_occluded(true);
                 } else {
@@ -1139,9 +1480,266 @@ impl AppState {
                     }
                 }
             }
+            UiAction::ClipboardTranslate(id) => {
+                if let Some(entry) = self.clipboard.entries().iter().find(|e| e.id == id).cloned() {
+                    self.begin_translate_text(entry.text);
+                }
+            }
             UiAction::ClipboardRemove(id) => {
                 self.clipboard.remove(id);
             }
+            UiAction::TranslateConfirm => {
+                let src = self.tr_source.clone();
+                if !src.trim().is_empty() {
+                    self.begin_translate_text(src);
+                }
+            }
+            UiAction::TranslateCopyResult => {
+                if let Some(res) = self.tr_result.clone() {
+                    self.clipboard.suppress_next(res.clone());
+                    if set_clipboard_text(self.hwnd, &res) {
+                        self.push_toast("剪贴板翻译", "译文已复制到剪贴板");
+                    }
+                }
+            }
+            UiAction::TranslateCycleDirection => {
+                let next = TranslateDirection::parse(&self.settings.translate_direction).next();
+                self.settings.translate_direction = next.as_setting().to_string();
+                save_settings(&self.settings);
+                if !self.tr_invited && !self.tr_source.trim().is_empty() {
+                    let src = self.tr_source.clone();
+                    self.begin_translate_text(src);
+                }
+            }
+            UiAction::TranslateClose => {
+                self.tr_invited = false;
+                self.tr_busy = false;
+                self.director.set_translate(false);
+            }
+            UiAction::TranslateCurrentClipboard => {
+                self.end_text_edit(false);
+                if let Some(text) = read_clipboard_text(self.hwnd) {
+                    if !text.trim().is_empty() {
+                        self.begin_translate_text(text);
+                    } else {
+                        self.open_empty_translate();
+                    }
+                } else {
+                    self.open_empty_translate();
+                }
+            }
+            UiAction::LiveToggle => {
+                if self.live_svc.is_running() {
+                    self.stop_live_translate();
+                } else {
+                    self.start_live_translate();
+                }
+            }
+            UiAction::LiveStopOrCancel => {
+                self.stop_live_translate();
+            }
+            UiAction::LiveClearCaptions => {
+                self.captions.clear();
+                self.scroll_offset = 0.0;
+            }
+            UiAction::LiveSetSourceLang(lang) => {
+                self.settings.live_source_language = lang;
+                save_settings(&self.settings);
+                if self.live_svc.is_running() {
+                    self.start_live_translate();
+                }
+            }
+            UiAction::LiveSetTargetLang(lang) => {
+                self.settings.live_target_language = lang;
+                save_settings(&self.settings);
+                if self.live_svc.is_running() {
+                    self.start_live_translate();
+                }
+            }
+            UiAction::LiveResizeGrip => {}
+            UiAction::SetTranslateDirection(dir) => {
+                self.settings.translate_direction = dir.as_setting().to_string();
+                save_settings(&self.settings);
+            }
+            UiAction::SelectTranslateApi(kind) => {
+                self.end_text_edit(false);
+                self.api_draft = TranslateApiOptions::read_from(&self.settings, Some(kind));
+                self.api_feedback = None;
+                if kind == TranslateApiKind::Default {
+                    self.api_draft.save_to(&mut self.settings);
+                    save_settings(&self.settings);
+                    self.api_feedback = Some("已切换至 MyMemory 默认接口".into());
+                }
+            }
+            UiAction::FocusEditField(field) => {
+                self.begin_text_edit(field);
+            }
+            UiAction::PasteEditField(field) => {
+                self.paste_into_edit_field(field);
+            }
+            UiAction::SaveTranslateApi => {
+                self.end_text_edit(false);
+                self.save_api_draft();
+            }
+            UiAction::CameraToggleMirror => {
+                self.camera_svc.toggle_mirror();
+            }
+            UiAction::CameraClose => {
+                self.stop_camera();
+                self.director.set_camera(false);
+            }
+        }
+    }
+
+    fn open_empty_translate(&mut self) {
+        self.tr_source.clear();
+        self.tr_result = None;
+        self.tr_error = None;
+        self.tr_busy = false;
+        self.tr_invited = false;
+        self.director.set_translate(true);
+    }
+
+    fn begin_translate_text(&mut self, text: String) {
+        self.stop_camera();
+        let dir = TranslateDirection::parse(&self.settings.translate_direction);
+        let Some(req) = TranslatePolicy::build_request(&text, dir) else {
+            self.open_empty_translate();
+            return;
+        };
+        let api = TranslateApiOptions::read_from(&self.settings, None);
+        self.tr_req_id = self.tr_req_id.wrapping_add(1).max(1);
+        self.tr_source = text;
+        self.tr_result = None;
+        self.tr_error = None;
+        self.tr_invited = false;
+        self.tr_busy = true;
+        self.director.set_translate(true);
+        self.translate_svc.submit(self.tr_req_id, req, api);
+    }
+
+    fn start_live_translate(&mut self) {
+        self.stop_camera();
+        self.end_text_edit(false);
+        let api = TranslateApiOptions::read_from(&self.settings, None);
+        let low_power = self.power_budget.tier != EffectivePowerTier::Quality;
+        self.live_phase = LivePhase::Loading;
+        self.live_status = "正在启动实时音频翻译…".into();
+        self.live_progress = None;
+        self.live_can_cancel = true;
+        self.scroll_offset = 0.0;
+        self.director.set_live_translate(true);
+        self.ensure_host_size();
+        self.live_svc.start(
+            self.settings.live_source_language.clone(),
+            self.settings.live_target_language.clone(),
+            api,
+            low_power,
+        );
+    }
+
+    fn stop_live_translate(&mut self) {
+        self.live_svc.stop();
+        self.live_phase = LivePhase::Off;
+        self.live_status = "实时翻译已关闭".into();
+        self.live_progress = None;
+        self.live_can_cancel = false;
+        self.director.set_live_translate(false);
+        self.ensure_host_size();
+    }
+
+    fn start_camera(&mut self) {
+        self.end_text_edit(false);
+        self.camera_bitmap = None;
+        self.camera_status = "正在开启摄像头…".into();
+        let interval_ms = match self.power_budget.tier {
+            EffectivePowerTier::Eco => 66,
+            EffectivePowerTier::Balanced => 40,
+            EffectivePowerTier::Quality => 33,
+        };
+        self.director.set_camera(true);
+        self.camera_svc.start(interval_ms);
+    }
+
+    fn stop_camera(&mut self) {
+        if self.camera_svc.is_running() {
+            self.camera_svc.stop();
+        }
+        self.camera_bitmap = None;
+        self.camera_status.clear();
+    }
+
+    fn api_draft_field_mut(&mut self, field: EditField) -> &mut String {
+        match field {
+            EditField::ApiUrl => self.api_draft.base_url.get_or_insert_with(String::new),
+            EditField::ApiModel => self.api_draft.model.get_or_insert_with(String::new),
+            EditField::ApiKey => self.api_draft.api_key.get_or_insert_with(String::new),
+            EditField::ApiRegion => self.api_draft.region.get_or_insert_with(String::new),
+        }
+    }
+
+    fn paste_into_edit_field(&mut self, field: EditField) {
+        if let Some(raw) = read_clipboard_text(self.hwnd) {
+            let cleaned = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(512)
+                .collect::<String>();
+            if !cleaned.is_empty() {
+                *self.api_draft_field_mut(field) = cleaned;
+                self.api_feedback = Some("已粘贴，请点击「保存接口配置」".into());
+            }
+        }
+    }
+
+    fn save_api_draft(&mut self) {
+        match self.api_draft.validate() {
+            Ok(()) => {
+                self.api_draft.save_to(&mut self.settings);
+                save_settings(&self.settings);
+                self.api_feedback = Some("接口配置已保存 ✓".into());
+                if self.live_svc.is_running() {
+                    self.start_live_translate();
+                }
+            }
+            Err(msg) => {
+                self.api_feedback = Some(msg.to_string());
+            }
+        }
+    }
+
+    fn begin_text_edit(&mut self, field: EditField) {
+        if self.api_edit_field.is_none() {
+            unsafe {
+                let fg = GetForegroundWindow();
+                if fg != self.hwnd {
+                    self.saved_foreground_hwnd = fg;
+                }
+                let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
+                let _ = SetForegroundWindow(self.hwnd);
+            }
+        }
+        self.api_edit_field = Some(field);
+        self.api_feedback = None;
+    }
+
+    fn end_text_edit(&mut self, restore_fg: bool) {
+        if self.api_edit_field.take().is_some() {
+            unsafe {
+                let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 as isize));
+                if restore_fg
+                    && !self.saved_foreground_hwnd.0.is_null()
+                    && self.saved_foreground_hwnd != self.hwnd
+                {
+                    let _ = SetForegroundWindow(self.saved_foreground_hwnd);
+                }
+            }
+            self.saved_foreground_hwnd = HWND::default();
         }
     }
 
@@ -1190,8 +1788,55 @@ impl AppState {
         }
     }
 
+    fn desired_host_dip(&self, extra_w: f32, extra_h: f32) -> (f32, f32) {
+        let orient = self.anchor.orientation();
+        if self.director.live_translate_open || self.director.mode == IslandMode::LiveTranslate {
+            let (w, h) = IslandMetrics::host_dip_for(
+                orient,
+                self.settings.live_translate_width + extra_w,
+                self.settings.live_translate_height + extra_h,
+            );
+            let max_w = (self.current_monitor.work.w as f32 / self.current_monitor.dpi_scale().max(0.5)).max(600.0);
+            let max_h = (self.current_monitor.work.h as f32 / self.current_monitor.dpi_scale().max(0.5)).max(420.0);
+            (w.min(max_w), h.min(max_h))
+        } else {
+            IslandMetrics::host_dip(orient)
+        }
+    }
+
+    fn ensure_host_size(&mut self) {
+        self.ensure_host_size_with_headroom(0.0, 0.0);
+    }
+
+    fn ensure_host_size_with_headroom(&mut self, extra_w: f32, extra_h: f32) {
+        let (host_w, host_h) = self.desired_host_dip(extra_w, extra_h);
+        let dpi = self.current_monitor.dpi_scale();
+        let w_px = (host_w * dpi).round() as u32;
+        let h_px = (host_h * dpi).round() as u32;
+        if w_px != self.compositor.swap_w || h_px != self.compositor.swap_h {
+            self.host_w_dip = host_w;
+            self.host_h_dip = host_h;
+            let target = place_window(self.anchor, self.current_monitor.work, w_px as i32, h_px as i32);
+            let _ = self.compositor.resize(w_px.max(16), h_px.max(16), dpi);
+            unsafe {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    target.x,
+                    target.y,
+                    target.w,
+                    target.h,
+                    SWP_NOACTIVATE | SWP_NOREDRAW,
+                );
+            }
+            self.win_origin_px = (target.x, target.y);
+            self.last_rgn_key = None;
+            self.dirty = true;
+        }
+    }
+
     fn apply_host_placement(&mut self, animate_glide: bool) {
-        let (host_w, host_h) = IslandMetrics::host_dip(self.anchor.orientation());
+        let (host_w, host_h) = self.desired_host_dip(0.0, 0.0);
         self.host_w_dip = host_w;
         self.host_h_dip = host_h;
         let dpi = self.current_monitor.dpi_scale();
@@ -1276,15 +1921,21 @@ impl AppState {
             self.poll_external_dismiss();
         }
 
-        // 4. Advance director deadlines & timer completion
+        // 4. Advance director deadlines, timer completion & hardware release guard
         let prev_mode = self.director.mode;
         let prev_exp = self.director.expanded;
         self.director.tick(now_ms);
+        if self.camera_svc.is_running() && !self.director.camera_open {
+            self.stop_camera();
+        }
         if self.timer.tick(unix_ms) && self.timer.consume_completion() {
             self.save_timer();
             self.push_toast("专注完成", "倒计时已结束，休息一下吧");
         }
         if prev_mode != self.director.mode || prev_exp != self.director.expanded {
+            if prev_mode == IslandMode::LiveTranslate && self.director.mode != IslandMode::LiveTranslate {
+                self.ensure_host_size();
+            }
             self.dirty = true;
         }
 
@@ -1309,11 +1960,13 @@ impl AppState {
         let target_frame = if self.director.show_as_dot() {
             IslandMetrics::STEALTH_DOT
         } else {
-            IslandMetrics::frame_for(
+            IslandMetrics::frame_for_live(
                 self.director.mode,
                 self.director.expanded,
                 orientation,
                 self.settings.idle_capsule(),
+                self.settings.live_translate_width,
+                self.settings.live_translate_height,
             )
         };
         self.sp_w.target = target_frame.width;
@@ -1465,7 +2118,11 @@ impl AppState {
 
         // 9. Render frame via DirectComposition + Direct2D + Apple Liquid Glass HLSL shader
         let scrim_boost = match self.director.mode {
-            IslandMode::QuickMenu | IslandMode::Shelf | IslandMode::ClipboardHistory => 0.14,
+            IslandMode::QuickMenu
+            | IslandMode::Shelf
+            | IslandMode::ClipboardHistory
+            | IslandMode::Translate
+            | IslandMode::LiveTranslate => 0.14,
             _ if self.director.expanded => 0.08,
             _ => 0.0,
         };
@@ -1534,6 +2191,23 @@ impl AppState {
             power_budget: self.power_budget,
             working_set_mb: self.working_set_mb,
             seeking_ratio: self.seeking_ratio,
+            tr_source: &self.tr_source,
+            tr_result: self.tr_result.as_deref(),
+            tr_error: self.tr_error.as_deref(),
+            tr_busy: self.tr_busy,
+            tr_invited: self.tr_invited,
+            tr_direction: TranslateDirection::parse(&self.settings.translate_direction),
+            live_phase: self.live_phase,
+            live_status: &self.live_status,
+            live_progress: self.live_progress,
+            live_can_cancel: self.live_can_cancel,
+            live_captions: self.captions.entries(),
+            api_draft: &self.api_draft,
+            api_edit_field: self.api_edit_field,
+            api_feedback: self.api_feedback.as_deref(),
+            camera_bitmap: self.camera_bitmap.as_ref(),
+            camera_status: &self.camera_status,
+            camera_mirrored: self.camera_svc.is_mirrored(),
         };
 
         render_island(&self.compositor, &snap, &mut self.hits);
@@ -1543,9 +2217,14 @@ impl AppState {
 
     fn poll_external_dismiss(&mut self) {
         let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
-        if esc_down && !self.ext_esc_was_down {
+        if esc_down && !self.ext_esc_was_down && self.api_edit_field.is_none() {
             if self.director.quick_menu_open {
-                self.director.set_quick_menu(false, true);
+                if self.live_svc.is_running() {
+                    self.director.set_live_translate(true);
+                    self.ensure_host_size();
+                } else {
+                    self.director.set_quick_menu(false, true);
+                }
             } else {
                 self.director.collapse_now();
             }
@@ -1557,8 +2236,14 @@ impl AppState {
         if lbtn_down && !self.ext_lbutton_was_down && !self.drag.is_armed() {
             let mut cur = POINT::default();
             if unsafe { GetCursorPos(&mut cur).is_ok() } && !self.hit_test_screen(cur.x, cur.y) {
+                self.end_text_edit(false);
                 if self.director.quick_menu_open {
-                    self.director.set_quick_menu(false, true);
+                    if self.live_svc.is_running() {
+                        self.director.set_live_translate(true);
+                        self.ensure_host_size();
+                    } else {
+                        self.director.set_quick_menu(false, true);
+                    }
                 } else if self.director.touch_session {
                     self.director.collapse_now();
                 }

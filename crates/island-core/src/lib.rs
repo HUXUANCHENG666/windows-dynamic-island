@@ -3,6 +3,7 @@ pub mod director;
 pub mod geometry;
 pub mod glow;
 pub mod layout;
+pub mod live_translate;
 pub mod media;
 pub mod power;
 pub mod settings;
@@ -11,6 +12,7 @@ pub mod spring;
 pub mod stats;
 pub mod timer;
 pub mod touch;
+pub mod translation;
 
 #[cfg(test)]
 mod tests {
@@ -143,7 +145,7 @@ mod tests {
         s.set_skin(IslandSkin::Acrylic);
         s.set_idle_capsule(IdleCapsuleStyle::ClockAndStats);
         IdleToolsPolicy::set_visible(&mut s, IdleToolKind::Focus, false);
-        IdleToolsPolicy::move_tool(&mut s, IdleToolKind::Clipboard, -3);
+        IdleToolsPolicy::move_tool(&mut s, IdleToolKind::Clipboard, -5);
 
         let restored = AppSettings::from_json(&s.to_json());
         assert_eq!(restored.skin(), IslandSkin::Acrylic);
@@ -151,14 +153,121 @@ mod tests {
 
         let mut restored = restored;
         let vis = IdleToolsPolicy::visible_tools(&mut restored);
-        assert_eq!(vis, vec![IdleToolKind::Clipboard, IdleToolKind::Stopwatch, IdleToolKind::Shelf]);
+        assert_eq!(
+            vis,
+            vec![
+                IdleToolKind::Clipboard,
+                IdleToolKind::Stopwatch,
+                IdleToolKind::Camera,
+                IdleToolKind::Translate,
+                IdleToolKind::Shelf,
+            ]
+        );
 
-        // Preserves unknown v2 fields untouched across round-trip serialization
-        let legacy_json = r#"{"islandSkin":"glass","translateApi":"custom","liveTranslateWidth":910}"#;
+        // Preserves v2 typed & extra fields untouched across round-trip serialization
+        let legacy_json = r#"{"islandSkin":"glass","translateApi":"custom","translateApiUrl":"https://api.deepseek.com","liveTranslateWidth":910,"customExtra":42}"#;
         let parsed = AppSettings::from_json(legacy_json);
+        assert_eq!(parsed.translate_api, "custom");
+        assert_eq!(parsed.live_translate_width, 910.0);
         let saved = parsed.to_json();
         assert!(saved.contains("\"translateApi\": \"custom\""));
         assert!(saved.contains("\"liveTranslateWidth\": 910"));
+        assert!(saved.contains("\"customExtra\": 42"));
+    }
+
+    #[test]
+    fn translation_and_live_translate_core_work() {
+        use crate::live_translate::{
+            collapse_transcript, is_usable_transcript, CaptionChain, SpeechSegmenter, StreamResampler,
+            WhisperModelFile,
+        };
+        use crate::translation::{
+            build_chat_completions_body, normalize_openai_endpoint, parse_chat_completion,
+            TranslateDirection, TranslatePolicy, TranslationCache,
+        };
+
+        assert!(TranslatePolicy::should_invite("Hello world", None));
+        assert!(!TranslatePolicy::should_invite("Hello world", Some("Hello world")));
+        assert!(!TranslatePolicy::should_invite("12345", None));
+        assert!(TranslatePolicy::looks_japanese("こんにちは世界"));
+        assert!(TranslatePolicy::looks_chinese("你好世界"));
+        let req = TranslatePolicy::build_request("Hello dynamic island", TranslateDirection::Auto).unwrap();
+        assert_eq!(req.source, "en");
+        assert_eq!(req.target, "zh-CN");
+
+        assert_eq!(
+            normalize_openai_endpoint("https://api.deepseek.com").unwrap(),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        assert!(normalize_openai_endpoint("http://example.com").is_err());
+        assert!(normalize_openai_endpoint("http://127.0.0.1:11434").is_ok());
+
+        let body = build_chat_completions_body("deepseek-flash", "Hello", "zh-CN", true, &[]);
+        assert!(body.contains("\"thinking\":{\"type\":\"disabled\"}"));
+        assert_eq!(
+            parse_chat_completion(r#"{"choices":[{"message":{"content":"你好"}}]}"#).as_deref(),
+            Some("你好")
+        );
+
+        let mut cache = TranslationCache::default();
+        cache.put("k".into(), "v".into());
+        assert_eq!(cache.get("k").as_deref(), Some("v"));
+
+        assert!(WhisperModelFile::looks_valid(190_000_000, b"lmgg"));
+        assert!(!WhisperModelFile::looks_valid(10_000, b"lmgg"));
+        assert_eq!(collapse_transcript("  hello   world \n"), "hello world");
+        assert!(!is_usable_transcript("[BLANK_AUDIO]"));
+        assert!(is_usable_transcript("hello"));
+
+        let mut resampler = StreamResampler::new(48_000, 2);
+        let mut out = Vec::new();
+        let stereo = vec![0.25f32; 4800 * 2];
+        resampler.push_interleaved_f32(&stereo, &mut out);
+        assert!((out.len() as i32 - 1600).abs() <= 2);
+
+        let mut seg = SpeechSegmenter::new();
+        let loud = vec![0.2f32; 320 * 15];
+        let silence = vec![0.0f32; 320 * 35];
+        let mut chunks = seg.push(&loud);
+        chunks.extend(seg.push(&silence));
+        assert!(chunks.iter().any(|c| c.is_final));
+
+        let mut chain = CaptionChain::default();
+        chain.upsert_source(1, "Hello".into(), true);
+        chain.set_translation(1, "你好".into());
+        chain.upsert_source(2, "World".into(), false);
+        assert_eq!(chain.recent_context(2, 3).len(), 1);
+
+        // Regression: exact v2 settings.json compatibility + Shelf -> QuickMenu -> Close -> Re-expand
+        let v2_json = r#"{
+            "islandSkin": "acrylic",
+            "translateApi": "custom",
+            "translateApiUrl": "https://api.deepseek.com",
+            "translateApiModel": "deepseek-chat",
+            "translateApiKey": "sk-test-1234",
+            "liveTranslateWidth": 910,
+            "liveTranslateHeight": 200,
+            "idleToolOrder": ["stopwatch", "focus", "camera", "translate", "shelf", "clipboard"]
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(v2_json).unwrap();
+        let api = crate::translation::TranslateApiOptions::read_from(&parsed, None);
+        assert_eq!(api.kind, crate::translation::TranslateApiKind::Custom);
+        assert_eq!(api.model.as_deref(), Some("deepseek-chat"));
+        assert!(api.validate().is_ok());
+        assert_eq!(parsed.live_translate_width, 910.0);
+        assert_eq!(parsed.live_translate_height, 200.0);
+
+        let mut dir = IslandDirector::new();
+        dir.set_shelf(true);
+        assert_eq!(dir.mode, IslandMode::Shelf);
+        dir.set_quick_menu(true, false);
+        assert_eq!(dir.mode, IslandMode::QuickMenu);
+        dir.set_quick_menu(false, true);
+        assert_eq!(dir.mode, IslandMode::Idle);
+        assert!(!dir.expanded);
+        dir.click();
+        assert_eq!(dir.mode, IslandMode::Idle);
+        assert!(dir.expanded);
     }
 
     #[test]

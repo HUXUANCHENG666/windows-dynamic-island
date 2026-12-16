@@ -401,6 +401,30 @@ impl Compositor {
         };
         bmp1.cast()
     }
+
+    /// Reuses an existing GPU `ID2D1Bitmap` via `CopyFromMemory` when dimensions match
+    /// (zero per-frame GPU allocation for live camera preview).
+    pub fn upload_bitmap_bgra(
+        &self,
+        slot: &mut Option<ID2D1Bitmap>,
+        width: u32,
+        height: u32,
+        bgra: &[u8],
+    ) {
+        if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
+            return;
+        }
+        if let Some(ref bmp) = slot {
+            let sz = unsafe { bmp.GetPixelSize() };
+            if sz.width == width && sz.height == height {
+                let hr = unsafe { bmp.CopyFromMemory(None, bgra.as_ptr() as *const _, width * 4) };
+                if hr.is_ok() {
+                    return;
+                }
+            }
+        }
+        *slot = self.create_bitmap_bgra(width, height, bgra).ok();
+    }
 }
 
 fn pick_preferred_adapter(target_monitor: PixelRect) -> Option<IDXGIAdapter1> {

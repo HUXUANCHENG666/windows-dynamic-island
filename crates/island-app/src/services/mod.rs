@@ -1,6 +1,9 @@
 pub mod audio;
+pub mod camera_svc;
 pub mod clipboard_svc;
+pub mod live_translate_svc;
 pub mod media;
 pub mod notifications;
 pub mod power_svc;
 pub mod sysmon;
+pub mod translate_svc;

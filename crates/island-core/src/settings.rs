@@ -65,14 +65,18 @@ impl IdleCapsuleStyle {
 pub enum IdleToolKind {
     Stopwatch,
     Focus,
+    Camera,
+    Translate,
     Shelf,
     Clipboard,
 }
 
 impl IdleToolKind {
-    pub const DEFAULT_ORDER: [Self; 4] = [
+    pub const DEFAULT_ORDER: [Self; 6] = [
         Self::Stopwatch,
         Self::Focus,
+        Self::Camera,
+        Self::Translate,
         Self::Shelf,
         Self::Clipboard,
     ];
@@ -81,6 +85,8 @@ impl IdleToolKind {
         match self {
             Self::Stopwatch => "stopwatch",
             Self::Focus => "focus",
+            Self::Camera => "camera",
+            Self::Translate => "translate",
             Self::Shelf => "shelf",
             Self::Clipboard => "clipboard",
         }
@@ -90,6 +96,8 @@ impl IdleToolKind {
         match self {
             Self::Stopwatch => "秒表",
             Self::Focus => "专注",
+            Self::Camera => "摄像头",
+            Self::Translate => "翻译",
             Self::Shelf => "暂存",
             Self::Clipboard => "剪贴板",
         }
@@ -99,6 +107,8 @@ impl IdleToolKind {
         match raw.trim().to_ascii_lowercase().as_str() {
             "stopwatch" => Some(Self::Stopwatch),
             "focus" => Some(Self::Focus),
+            "camera" => Some(Self::Camera),
+            "translate" => Some(Self::Translate),
             "shelf" => Some(Self::Shelf),
             "clipboard" => Some(Self::Clipboard),
             _ => None,
@@ -130,6 +140,17 @@ pub struct MonitorDock {
     pub anchor: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranslateProviderProfile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -142,6 +163,21 @@ fn default_perf() -> String {
 fn default_idle_capsule() -> String {
     "clock".to_string()
 }
+fn default_auto() -> String {
+    "auto".to_string()
+}
+fn default_zh_cn() -> String {
+    "zh-CN".to_string()
+}
+fn default_api() -> String {
+    "default".to_string()
+}
+fn default_live_w() -> f32 {
+    600.0
+}
+fn default_live_h() -> f32 {
+    260.0
+}
 
 /// JSON schema compatible with existing `%AppData%\DynamicIsland\settings.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +188,25 @@ pub struct AppSettings {
     pub stealth: bool,
     pub hide_processes: Vec<String>,
     pub docks: Vec<MonitorDock>,
+    #[serde(default = "default_auto")]
+    pub translate_direction: String,
+    #[serde(default = "default_auto")]
+    pub live_source_language: String,
+    #[serde(default = "default_zh_cn")]
+    pub live_target_language: String,
+    #[serde(default = "default_api")]
+    pub translate_api: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translate_api_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translate_api_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translate_api_key: Option<String>,
+    pub translate_providers: BTreeMap<String, TranslateProviderProfile>,
+    #[serde(default = "default_live_w")]
+    pub live_translate_width: f32,
+    #[serde(default = "default_live_h")]
+    pub live_translate_height: f32,
     #[serde(default = "default_skin")]
     pub island_skin: String,
     #[serde(default = "default_perf")]
@@ -165,7 +220,7 @@ pub struct AppSettings {
     pub idle_tool_order: Option<Vec<String>>,
     pub hidden_idle_tools: Option<Vec<String>>,
     pub notification_center: bool,
-    /// Preserves unknown fields from C# v2 settings.json (e.g. translation configs) untouched.
+    /// Preserves any additional unknown fields untouched across versions.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -182,6 +237,16 @@ impl Default for AppSettings {
             stealth: false,
             hide_processes: Vec::new(),
             docks: Vec::new(),
+            translate_direction: default_auto(),
+            live_source_language: default_auto(),
+            live_target_language: default_zh_cn(),
+            translate_api: default_api(),
+            translate_api_url: None,
+            translate_api_model: None,
+            translate_api_key: None,
+            translate_providers: BTreeMap::new(),
+            live_translate_width: default_live_w(),
+            live_translate_height: default_live_h(),
             island_skin: default_skin(),
             performance_mode: default_perf(),
             idle_capsule_style: default_idle_capsule(),
@@ -234,6 +299,8 @@ impl AppSettings {
         self.island_skin = self.skin().as_setting().to_string();
         self.performance_mode = self.performance().to_setting().to_string();
         self.idle_capsule_style = self.idle_capsule().as_setting().to_string();
+        self.live_translate_width = self.live_translate_width.clamp(380.0, 1120.0);
+        self.live_translate_height = self.live_translate_height.clamp(150.0, 560.0);
         IdleToolsPolicy::normalize(self);
     }
 }

@@ -2,23 +2,29 @@ use crate::app_state::AppState;
 use crate::platform::drop_target::WM_APP_DROP_EVENT;
 use crate::platform::occlusion::WM_APP_CHECK_OCCLUDE;
 use crate::services::audio::WM_APP_VOLUME_CHANGED;
+use crate::services::camera_svc::WM_APP_CAMERA_FRAME;
+use crate::services::live_translate_svc::WM_APP_LIVE_TRANSLATE_EVENT;
 use crate::services::media::WM_APP_MEDIA_CHANGED;
 use crate::services::notifications::WM_APP_NOTIFICATION;
+use crate::services::translate_svc::WM_APP_TRANSLATE_EVENT;
 use island_core::geometry::{hit_pill, RectF};
 use island_core::layout::IslandMetrics;
 use std::cell::{Cell, RefCell};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::ValidateRect;
-use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener, COPYDATASTRUCT};
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener, COPYDATASTRUCT,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessageExtraInfo, LoadCursorW,
     PostQuitMessage, RegisterClassExW, CS_DBLCLKS, HTCLIENT, HTTRANSPARENT, IDC_ARROW,
-    WM_CAPTURECHANGED, WM_CLIPBOARDUPDATE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -46,6 +52,9 @@ enum DeferredMsg {
     MediaChanged,
     DropEvent,
     Notification,
+    TranslateEvent,
+    LiveTranslateEvent,
+    CameraFrame,
 }
 
 thread_local! {
@@ -86,6 +95,9 @@ pub fn drain_deferred() {
                 DeferredMsg::MediaChanged => s.on_media_event(),
                 DeferredMsg::DropEvent => s.on_drop_event(),
                 DeferredMsg::Notification => s.on_notification_event(),
+                DeferredMsg::TranslateEvent => s.on_translate_event(),
+                DeferredMsg::LiveTranslateEvent => s.on_live_translate_event(),
+                DeferredMsg::CameraFrame => s.on_camera_event(),
             }
         }
     });
@@ -167,7 +179,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             return LRESULT(0);
         }
         WM_NCHITTEST => {
-            // Lock-free O(1) hit test: never borrows APP_STATE, 100% re-entrancy safe.
             let sx = loword_i16(lparam.0) as i32;
             let sy = hiword_i16(lparam.0) as i32;
             let cache = HIT_CACHE.with(|c| c.get());
@@ -222,6 +233,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             with_state(|s| s.on_mouse_wheel(delta));
             return LRESULT(0);
         }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                with_state(|s| s.on_char_input(ch));
+            }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            with_state(|s| s.on_key_down(wparam.0 as u16));
+            return LRESULT(0);
+        }
         WM_CLIPBOARDUPDATE => {
             dispatch_or_defer(|s| s.on_clipboard_update(), || DeferredMsg::ClipboardUpdate);
             return LRESULT(0);
@@ -269,6 +290,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_APP_NOTIFICATION => {
             dispatch_or_defer(|s| s.on_notification_event(), || DeferredMsg::Notification);
+            return LRESULT(0);
+        }
+        WM_APP_TRANSLATE_EVENT => {
+            dispatch_or_defer(|s| s.on_translate_event(), || DeferredMsg::TranslateEvent);
+            return LRESULT(0);
+        }
+        WM_APP_LIVE_TRANSLATE_EVENT => {
+            dispatch_or_defer(|s| s.on_live_translate_event(), || DeferredMsg::LiveTranslateEvent);
+            return LRESULT(0);
+        }
+        WM_APP_CAMERA_FRAME => {
+            dispatch_or_defer(|s| s.on_camera_event(), || DeferredMsg::CameraFrame);
             return LRESULT(0);
         }
         WM_DESTROY => {
