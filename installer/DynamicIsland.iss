@@ -5,7 +5,7 @@
 ;   3. Open this file in Inno Setup and compile.
 
 #define MyAppName "灵动岛"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppExe "DynamicIsland.exe"
 
 [Setup]
