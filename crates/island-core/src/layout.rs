@@ -1,0 +1,351 @@
+use crate::geometry::PixelRect;
+use crate::settings::{IdleCapsuleStyle, MonitorDock};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IslandMode {
+    Idle,
+    Media,
+    Volume,
+    Battery,
+    Timer,
+    Toast,
+    Shelf,
+    ClipboardHistory,
+    QuickMenu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AmbientKind {
+    #[default]
+    Idle,
+    Media,
+    Timer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DockAnchor {
+    TopLeft,
+    #[default]
+    TopCenter,
+    TopRight,
+    LeftCenter,
+    RightCenter,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl DockAnchor {
+    pub const ALL: [Self; 8] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::LeftCenter,
+        Self::RightCenter,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "左上",
+            Self::TopCenter => "顶部",
+            Self::TopRight => "右上",
+            Self::LeftCenter => "左侧",
+            Self::RightCenter => "右侧",
+            Self::BottomLeft => "左下",
+            Self::BottomCenter => "底部",
+            Self::BottomRight => "右下",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TopLeft => "TopLeft",
+            Self::TopCenter => "TopCenter",
+            Self::TopRight => "TopRight",
+            Self::LeftCenter => "LeftCenter",
+            Self::RightCenter => "RightCenter",
+            Self::BottomLeft => "BottomLeft",
+            Self::BottomCenter => "BottomCenter",
+            Self::BottomRight => "BottomRight",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "TopLeft" => Self::TopLeft,
+            "TopRight" => Self::TopRight,
+            "LeftCenter" => Self::LeftCenter,
+            "RightCenter" => Self::RightCenter,
+            "BottomLeft" => Self::BottomLeft,
+            "BottomCenter" => Self::BottomCenter,
+            "BottomRight" => Self::BottomRight,
+            _ => Self::TopCenter,
+        }
+    }
+
+    pub fn orientation(self) -> IslandOrientation {
+        match self {
+            Self::LeftCenter | Self::RightCenter => IslandOrientation::Vertical,
+            _ => IslandOrientation::Horizontal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IslandOrientation {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IslandFrame {
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+}
+
+pub struct IslandMetrics;
+
+impl IslandMetrics {
+    pub const WINDOW_W: f32 = 580.0;
+    pub const WINDOW_H: f32 = 420.0;
+    pub const V_WINDOW_W: f32 = 380.0;
+    pub const V_WINDOW_H: f32 = 560.0;
+    pub const EDGE_MARGIN: f32 = 10.0;
+    pub const HIT_SLOP: f32 = 14.0;
+
+    pub const STEALTH_DOT: IslandFrame = IslandFrame {
+        width: 14.0,
+        height: 14.0,
+        radius: 7.0,
+    };
+
+    pub fn host_dip(orientation: IslandOrientation) -> (f32, f32) {
+        match orientation {
+            IslandOrientation::Horizontal => (Self::WINDOW_W, Self::WINDOW_H),
+            IslandOrientation::Vertical => (Self::V_WINDOW_W, Self::V_WINDOW_H),
+        }
+    }
+
+    pub fn frame_for(
+        mode: IslandMode,
+        expanded: bool,
+        orientation: IslandOrientation,
+        idle_style: IdleCapsuleStyle,
+    ) -> IslandFrame {
+        match orientation {
+            IslandOrientation::Horizontal => Self::horizontal(mode, expanded, idle_style),
+            IslandOrientation::Vertical => Self::vertical(mode, expanded),
+        }
+    }
+
+    fn horizontal(mode: IslandMode, expanded: bool, idle_style: IdleCapsuleStyle) -> IslandFrame {
+        match mode {
+            IslandMode::Idle => {
+                if expanded {
+                    Self::card(436.0, 194.0, 38.0)
+                } else {
+                    let w = match idle_style {
+                        IdleCapsuleStyle::Minimal => 128.0,
+                        IdleCapsuleStyle::Clock => 156.0,
+                        IdleCapsuleStyle::Stats => 216.0,
+                        IdleCapsuleStyle::ClockAndStats => 256.0,
+                    };
+                    Self::pill(w, 36.0)
+                }
+            }
+            IslandMode::Media => {
+                if expanded {
+                    Self::card(420.0, 182.0, 40.0)
+                } else {
+                    Self::pill(192.0, 42.0)
+                }
+            }
+            IslandMode::Timer => {
+                if expanded {
+                    Self::card(340.0, 172.0, 38.0)
+                } else {
+                    Self::pill(168.0, 42.0)
+                }
+            }
+            IslandMode::Volume | IslandMode::Battery => Self::pill(312.0, 72.0),
+            IslandMode::Toast => Self::card(396.0, 112.0, 34.0),
+            IslandMode::Shelf => Self::card(448.0, 248.0, 36.0),
+            IslandMode::ClipboardHistory => Self::card(440.0, 256.0, 36.0),
+            IslandMode::QuickMenu => Self::card(520.0, 376.0, 34.0),
+        }
+    }
+
+    fn vertical(mode: IslandMode, expanded: bool) -> IslandFrame {
+        match mode {
+            IslandMode::Idle => {
+                if expanded {
+                    Self::card(236.0, 304.0, 36.0)
+                } else {
+                    Self::pill(38.0, 128.0)
+                }
+            }
+            IslandMode::Media => {
+                if expanded {
+                    Self::card(252.0, 396.0, 38.0)
+                } else {
+                    Self::pill(52.0, 184.0)
+                }
+            }
+            IslandMode::Timer => {
+                if expanded {
+                    Self::card(236.0, 348.0, 36.0)
+                } else {
+                    Self::pill(52.0, 152.0)
+                }
+            }
+            IslandMode::Volume | IslandMode::Battery => Self::card(192.0, 176.0, 34.0),
+            IslandMode::Toast => Self::card(244.0, 220.0, 34.0),
+            IslandMode::Shelf => Self::card(260.0, 380.0, 34.0),
+            IslandMode::ClipboardHistory => Self::card(260.0, 396.0, 34.0),
+            IslandMode::QuickMenu => Self::card(340.0, 500.0, 34.0),
+        }
+    }
+
+    const fn pill(w: f32, h: f32) -> IslandFrame {
+        let r = if w < h { w * 0.5 } else { h * 0.5 };
+        IslandFrame { width: w, height: h, radius: r }
+    }
+
+    const fn card(w: f32, h: f32, r: f32) -> IslandFrame {
+        let max_r = if w < h { w * 0.5 } else { h * 0.5 };
+        IslandFrame {
+            width: w,
+            height: h,
+            radius: if r < max_r { r } else { max_r },
+        }
+    }
+}
+
+/// Computes the pill's top-left offset inside the host window for the given dock anchor.
+pub fn pill_offset(anchor: DockAnchor, host_w: f32, host_h: f32, pill_w: f32, pill_h: f32) -> (f32, f32) {
+    let m = IslandMetrics::EDGE_MARGIN;
+    let x = match anchor {
+        DockAnchor::TopLeft | DockAnchor::LeftCenter | DockAnchor::BottomLeft => m,
+        DockAnchor::TopRight | DockAnchor::RightCenter | DockAnchor::BottomRight => (host_w - pill_w - m).max(m),
+        DockAnchor::TopCenter | DockAnchor::BottomCenter => ((host_w - pill_w) * 0.5).max(0.0),
+    };
+    let y = match anchor {
+        DockAnchor::TopLeft | DockAnchor::TopCenter | DockAnchor::TopRight => m,
+        DockAnchor::BottomLeft | DockAnchor::BottomCenter | DockAnchor::BottomRight => (host_h - pill_h - m).max(m),
+        DockAnchor::LeftCenter | DockAnchor::RightCenter => ((host_h - pill_h) * 0.5).max(0.0),
+    };
+    (x, y)
+}
+
+/// Places the host window onto a monitor work area for the given dock anchor.
+pub fn place_window(anchor: DockAnchor, work: PixelRect, win_w: i32, win_h: i32) -> PixelRect {
+    let x = match anchor {
+        DockAnchor::TopLeft | DockAnchor::LeftCenter | DockAnchor::BottomLeft => work.x,
+        DockAnchor::TopRight | DockAnchor::RightCenter | DockAnchor::BottomRight => work.right() - win_w,
+        DockAnchor::TopCenter | DockAnchor::BottomCenter => work.x + (work.w - win_w) / 2,
+    };
+    let y = match anchor {
+        DockAnchor::TopLeft | DockAnchor::TopCenter | DockAnchor::TopRight => work.y,
+        DockAnchor::BottomLeft | DockAnchor::BottomCenter | DockAnchor::BottomRight => work.bottom() - win_h,
+        DockAnchor::LeftCenter | DockAnchor::RightCenter => work.y + (work.h - win_h) / 2,
+    };
+    PixelRect::new(x, y, win_w, win_h)
+}
+
+/// Finds the nearest 8-way dock anchor to point `(cx, cy)` inside `work`.
+pub fn nearest_anchor(cx: i32, cy: i32, work: PixelRect, inset: i32) -> DockAnchor {
+    let targets = [
+        (DockAnchor::TopLeft, work.x + inset, work.y + inset),
+        (DockAnchor::TopCenter, work.x + work.w / 2, work.y + inset),
+        (DockAnchor::TopRight, work.right() - inset, work.y + inset),
+        (DockAnchor::LeftCenter, work.x + inset, work.y + work.h / 2),
+        (DockAnchor::RightCenter, work.right() - inset, work.y + work.h / 2),
+        (DockAnchor::BottomLeft, work.x + inset, work.bottom() - inset),
+        (DockAnchor::BottomCenter, work.x + work.w / 2, work.bottom() - inset),
+        (DockAnchor::BottomRight, work.right() - inset, work.bottom() - inset),
+    ];
+    let mut best = DockAnchor::TopCenter;
+    let mut best_d2 = i64::MAX;
+    for (anchor, tx, ty) in targets {
+        let dx = (cx - tx) as i64;
+        let dy = (cy - ty) as i64;
+        let d2 = dx * dx + dy * dy;
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best = anchor;
+        }
+    }
+    best
+}
+
+pub fn remember_dock(docks: &mut Vec<MonitorDock>, device_name: &str, anchor: DockAnchor) {
+    if let Some(existing) = docks.iter_mut().find(|d| d.device_name.eq_ignore_ascii_case(device_name)) {
+        existing.anchor = anchor.as_str().to_string();
+    } else {
+        docks.push(MonitorDock {
+            device_name: device_name.to_string(),
+            anchor: anchor.as_str().to_string(),
+        });
+    }
+}
+
+pub fn recall_dock(docks: &[MonitorDock], device_name: &str) -> DockAnchor {
+    docks
+        .iter()
+        .find(|d| d.device_name.eq_ignore_ascii_case(device_name))
+        .map(|d| DockAnchor::parse(&d.anchor))
+        .unwrap_or(DockAnchor::TopCenter)
+}
+
+/// Throw physics body for inertial fling & bounce off monitor work-area edges.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThrowBody {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+impl ThrowBody {
+    pub fn should_launch(vx: f32, vy: f32) -> bool {
+        (vx * vx + vy * vy).sqrt() >= 520.0
+    }
+
+    pub fn step(&mut self, dt: f32, work: PixelRect, half_w: f32, half_h: f32) {
+        let h = dt.clamp(0.001, 0.05);
+        let drag = (-5.2 * h).exp();
+        self.x += self.vx * h;
+        self.y += self.vy * h;
+        self.vx *= drag;
+        self.vy *= drag;
+
+        let min_x = work.x as f32 + half_w;
+        let max_x = (work.right() as f32 - half_w).max(min_x);
+        let min_y = work.y as f32 + half_h;
+        let max_y = (work.bottom() as f32 - half_h).max(min_y);
+
+        if self.x < min_x {
+            self.x = min_x;
+            self.vx = self.vx.abs() * 0.45;
+        } else if self.x > max_x {
+            self.x = max_x;
+            self.vx = -self.vx.abs() * 0.45;
+        }
+
+        if self.y < min_y {
+            self.y = min_y;
+            self.vy = self.vy.abs() * 0.45;
+        } else if self.y > max_y {
+            self.y = max_y;
+            self.vy = -self.vy.abs() * 0.45;
+        }
+    }
+
+    pub fn is_settled(&self) -> bool {
+        (self.vx * self.vx + self.vy * self.vy).sqrt() < 95.0
+    }
+}

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/island-core",
+    "crates/island-app",
+]
+
+[workspace.package]
+version = "3.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Dynamic Island Contributors"]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

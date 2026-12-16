@@ -1,10 +1,8 @@
-bin/
-obj/
+/target/
 artifacts/
 publish/
 .vs/
 *.user
 *.suo
-TestResults/
 .idea/
-*.DotSettings.user
+*.pdb
