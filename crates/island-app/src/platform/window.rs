@@ -9,15 +9,16 @@ use island_core::layout::IslandMetrics;
 use std::cell::{Cell, RefCell};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener, COPYDATASTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessageExtraInfo, LoadCursorW,
     PostQuitMessage, RegisterClassExW, CS_DBLCLKS, HTCLIENT, HTTRANSPARENT, IDC_ARROW,
     WM_CAPTURECHANGED, WM_CLIPBOARDUPDATE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCHITTEST, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -139,7 +140,7 @@ pub fn create_host_window() -> windows::core::Result<HWND> {
             WS_POPUP,
             0,
             0,
-            580,
+            600,
             420,
             None,
             None,
@@ -160,6 +161,11 @@ pub fn destroy_host_window(hwnd: HWND) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let _ = ValidateRect(hwnd, None);
+            return LRESULT(0);
+        }
         WM_NCHITTEST => {
             // Lock-free O(1) hit test: never borrows APP_STATE, 100% re-entrancy safe.
             let sx = loword_i16(lparam.0) as i32;

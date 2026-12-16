@@ -5,9 +5,7 @@ use island_core::touch::{PointerKind, TouchPolicy, TouchSwipeAction};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
 #[derive(Debug, Clone, Copy)]
 struct DragSample {
@@ -26,6 +24,10 @@ pub enum DragFinish {
     },
 }
 
+/// Zero-flicker drag/throw/glide controller:
+/// Never invokes `SetWindowPos` asynchronously inside `WM_MOUSEMOVE`; instead computes target
+/// coordinates and lets `AppState::tick_and_render` render the matching glass frame + move HWND +
+/// commit DirectComposition atomically in one vblank.
 pub struct DragThrowController {
     armed: bool,
     dragging: bool,
@@ -38,6 +40,7 @@ pub struct DragThrowController {
     press_win_y: i32,
     press_at: Instant,
     samples: Vec<DragSample>,
+    pending_win_pos: Option<(i32, i32)>,
 
     throwing: bool,
     throw_body: ThrowBody,
@@ -75,6 +78,7 @@ impl DragThrowController {
             press_win_y: 0,
             press_at: Instant::now(),
             samples: Vec::with_capacity(16),
+            pending_win_pos: None,
             throwing: false,
             throw_body: ThrowBody::default(),
             throw_work: PixelRect::default(),
@@ -101,6 +105,10 @@ impl DragThrowController {
 
     pub fn is_moving(&self) -> bool {
         self.dragging || self.throwing || self.gliding
+    }
+
+    pub fn take_pending_pos(&mut self) -> Option<(i32, i32)> {
+        self.pending_win_pos.take()
     }
 
     pub fn velocity_dip(&self, dpi_scale: f32) -> (f32, f32) {
@@ -141,6 +149,7 @@ impl DragThrowController {
         self.dragging = false;
         self.throwing = false;
         self.gliding = false;
+        self.pending_win_pos = None;
         self.pointer_kind = kind;
         self.long_press_eligible = allow_long_press;
         self.pending_swipe = TouchSwipeAction::None;
@@ -160,6 +169,7 @@ impl DragThrowController {
             self.long_press_eligible = false;
             self.touch_swipe_mode = false;
             self.pending_swipe = TouchSwipeAction::None;
+            self.pending_win_pos = None;
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -192,7 +202,8 @@ impl DragThrowController {
         true
     }
 
-    pub fn on_move(&mut self, hwnd: HWND, anchor: DockAnchor, mode: IslandMode, dpi_scale: f32) {
+    /// Updates drag target position without calling `SetWindowPos` out-of-band.
+    pub fn on_move(&mut self, anchor: DockAnchor, mode: IslandMode, dpi_scale: f32) {
         if !self.armed {
             return;
         }
@@ -230,17 +241,7 @@ impl DragThrowController {
             self.dragging = true;
         }
 
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                self.press_win_x + dx,
-                self.press_win_y + dy,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
+        self.pending_win_pos = Some((self.press_win_x + dx, self.press_win_y + dy));
         self.samples.push(DragSample { x: cursor.x, y: cursor.y, t: elapsed });
         while self.samples.len() > 2 && elapsed - self.samples[0].t > 0.30 {
             self.samples.remove(0);
@@ -249,7 +250,8 @@ impl DragThrowController {
 
     pub fn finish(
         &mut self,
-        hwnd: HWND,
+        cur_win_origin: (i32, i32),
+        win_size_px: (i32, i32),
         pill_center_offset_px: (f32, f32),
         pill_half_px: (f32, f32),
         monitors: &[MonitorDesc],
@@ -259,6 +261,7 @@ impl DragThrowController {
         }
         let dragged = self.dragging;
         let swipe = self.pending_swipe;
+        let latest_origin = self.pending_win_pos.take().unwrap_or(cur_win_origin);
         self.armed = false;
         self.dragging = false;
         self.long_press_eligible = false;
@@ -277,52 +280,48 @@ impl DragThrowController {
 
         let (vx, vy) = self.drag_velocity();
         if ThrowBody::should_launch(vx, vy)
-            && self.begin_throw(hwnd, vx, vy, pill_center_offset_px, pill_half_px, monitors)
+            && self.begin_throw(latest_origin, vx, vy, pill_center_offset_px, pill_half_px, monitors)
         {
             return DragFinish::None;
         }
-        self.snap_from_window(hwnd, pill_center_offset_px, monitors)
+        self.snap_from_origin(latest_origin, win_size_px, pill_center_offset_px, monitors)
     }
 
+    /// Steps glide/throw physics and returns `(next_window_origin, optional_snap_result)`.
     pub fn step_motion(
         &mut self,
         dt: f32,
-        hwnd: HWND,
+        win_size_px: (i32, i32),
         pill_center_offset_px: (f32, f32),
         monitors: &[MonitorDesc],
-    ) -> Option<(DockAnchor, Option<String>)> {
+    ) -> (Option<(i32, i32)>, Option<(DockAnchor, Option<String>)>) {
         if self.gliding {
             self.glide_elapsed += dt;
             let t = (self.glide_elapsed / 0.24).clamp(0.0, 1.0);
             let eased = 1.0 - (1.0 - t).powi(3);
             let x = (self.glide_from_x + (self.glide_to_x - self.glide_from_x) * eased).round() as i32;
             let y = (self.glide_from_y + (self.glide_to_y - self.glide_from_y) * eased).round() as i32;
-            unsafe {
-                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            }
             if t >= 1.0 {
                 self.gliding = false;
             }
-            return None;
+            return (Some((x, y)), None);
         }
 
         if self.throwing {
             self.throw_body.step(dt, self.throw_work, self.throw_half_w, self.throw_half_h);
             let x = (self.throw_body.x - self.throw_offset_x).round() as i32;
             let y = (self.throw_body.y - self.throw_offset_y).round() as i32;
-            unsafe {
-                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            }
             if self.throw_body.is_settled() {
                 self.throwing = false;
                 if let DragFinish::Snapped { anchor, monitor_device } =
-                    self.snap_from_window(hwnd, pill_center_offset_px, monitors)
+                    self.snap_from_origin((x, y), win_size_px, pill_center_offset_px, monitors)
                 {
-                    return Some((anchor, monitor_device));
+                    return (Some((x, y)), Some((anchor, monitor_device)));
                 }
             }
+            return (Some((x, y)), None);
         }
-        None
+        (None, None)
     }
 
     pub fn begin_glide(&mut self, from_x: i32, from_y: i32, to_x: i32, to_y: i32) {
@@ -339,19 +338,15 @@ impl DragThrowController {
 
     fn begin_throw(
         &mut self,
-        hwnd: HWND,
+        origin: (i32, i32),
         vx: f32,
         vy: f32,
         pill_center_offset_px: (f32, f32),
         pill_half_px: (f32, f32),
         monitors: &[MonitorDesc],
     ) -> bool {
-        let mut rc = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut rc).is_err() } {
-            return false;
-        }
-        let cx = rc.left as f32 + pill_center_offset_px.0;
-        let cy = rc.top as f32 + pill_center_offset_px.1;
+        let cx = origin.0 as f32 + pill_center_offset_px.0;
+        let cy = origin.1 as f32 + pill_center_offset_px.1;
         let Some(mon) = monitor_at(monitors, cx as i32, cy as i32) else {
             return false;
         };
@@ -365,25 +360,22 @@ impl DragThrowController {
         true
     }
 
-    fn snap_from_window(
+    fn snap_from_origin(
         &mut self,
-        hwnd: HWND,
+        origin: (i32, i32),
+        win_size_px: (i32, i32),
         pill_center_offset_px: (f32, f32),
         monitors: &[MonitorDesc],
     ) -> DragFinish {
-        let mut rc = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut rc).is_err() } {
-            return DragFinish::None;
-        }
-        let cx = (rc.left as f32 + pill_center_offset_px.0).round() as i32;
-        let cy = (rc.top as f32 + pill_center_offset_px.1).round() as i32;
+        let cx = (origin.0 as f32 + pill_center_offset_px.0).round() as i32;
+        let cy = (origin.1 as f32 + pill_center_offset_px.1).round() as i32;
         let Some(mon) = monitor_at(monitors, cx, cy) else {
             return DragFinish::None;
         };
         let inset = (52.0 * mon.dpi_scale()).round() as i32;
         let anchor = nearest_anchor(cx, cy, mon.work, inset);
-        let target_rect = place_window(anchor, mon.work, rc.right - rc.left, rc.bottom - rc.top);
-        self.begin_glide(rc.left, rc.top, target_rect.x, target_rect.y);
+        let target_rect = place_window(anchor, mon.work, win_size_px.0, win_size_px.1);
+        self.begin_glide(origin.0, origin.1, target_rect.x, target_rect.y);
         DragFinish::Snapped {
             anchor,
             monitor_device: if mon.is_primary {

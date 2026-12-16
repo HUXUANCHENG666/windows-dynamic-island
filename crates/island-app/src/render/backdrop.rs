@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView,
     ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
-    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_BUFFER_DESC,
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
     D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_WRITE, D3D11_FILTER_MIN_MAG_MIP_LINEAR,
     D3D11_MAP_WRITE_DISCARD, D3D11_SAMPLER_DESC, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
     D3D11_USAGE_DEFAULT, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT,
@@ -30,11 +30,14 @@ struct BackdropConstants {
     pill_rect: [f32; 4],
     screen_offset: [f32; 4],
     style: [f32; 4],
+    optics: [f32; 4],
 }
 
-/// Zero-readback, region-cropped, dirty-rect-aware GPU backdrop engine.
-/// - Allocates only a tiny host-sized texture (~1 MB instead of 16-32 MB full monitor).
-/// - Skips cursor-only updates (`LastPresentTime == 0`) and off-pill dirty rects (0 copies, 0 redraws!).
+/// Zero-readback, dirty-rect-aware full-monitor GPU backdrop engine:
+/// - Keeps the active monitor's desktop cached strictly in GPU VRAM (0 CPU readback) so dragging
+///   across the entire screen never hits WAIT_TIMEOUT clamping, smearing, or flickering!
+/// - While resting idle, skips cursor-only updates (`LastPresentTime == 0`) and only flags a
+///   D2D redraw when DXGI dirty/move rects actually overlap the pill (preserving 0.000% idle CPU!).
 pub struct GpuBackdropEngine {
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
@@ -45,7 +48,6 @@ pub struct GpuBackdropEngine {
 
     duplication: Option<IDXGIOutputDuplication>,
     dupl_output_rect: PixelRect,
-    crop_rect: PixelRect,
     desktop_tex: Option<ID3D11Texture2D>,
     desktop_srv: Option<ID3D11ShaderResourceView>,
     dirty_buf: Vec<RECT>,
@@ -106,7 +108,6 @@ impl GpuBackdropEngine {
             sampler: sampler.unwrap(),
             duplication: None,
             dupl_output_rect: PixelRect::default(),
-            crop_rect: PixelRect::default(),
             desktop_tex: None,
             desktop_srv: None,
             dirty_buf: Vec::new(),
@@ -137,29 +138,25 @@ impl GpuBackdropEngine {
         self.duplication = None;
         self.desktop_tex = None;
         self.desktop_srv = None;
-        self.crop_rect = PixelRect::default();
         self.has_frame = false;
     }
 
-    /// Attempts a zero-wait GPU desktop acquire if due.
-    /// Returns `true` ONLY if pixels actually overlapping `pill_screen` changed (or crop moved).
+    /// Zero-wait GPU desktop acquire.
+    /// Keeps the full monitor VRAM cache fresh for flicker-free dragging across the entire screen,
+    /// while returning `true` (requesting a D2D redraw) ONLY when pixels overlapping `pill_screen` changed.
     pub fn poll_desktop(
         &mut self,
         monitor_rect: PixelRect,
-        win_screen: PixelRect,
         pill_screen: PixelRect,
         now_ms: u64,
         interval_ms: u32,
     ) -> bool {
-        let desired_crop = clamp_crop(win_screen, monitor_rect, BLUR_PAD_PX);
-        let crop_moved = self.has_frame && desired_crop != self.crop_rect;
-
-        if self.has_frame && !crop_moved && now_ms.saturating_sub(self.last_capture_ms) < interval_ms as u64 {
+        if self.has_frame && now_ms.saturating_sub(self.last_capture_ms) < interval_ms as u64 {
             return false;
         }
 
         if self.duplication.is_none() || self.dupl_output_rect != monitor_rect {
-            if now_ms.saturating_sub(self.last_retry_ms) < 2500 {
+            if now_ms.saturating_sub(self.last_retry_ms) < 2000 {
                 return false;
             }
             self.last_retry_ms = now_ms;
@@ -176,32 +173,26 @@ impl GpuBackdropEngine {
         match hr {
             Ok(()) => {
                 self.last_capture_ms = now_ms;
-                let mut copied = false;
-                // Skip pure mouse-pointer updates (`LastPresentTime == 0`) when we already have a frame.
+                let had_frame = self.has_frame;
                 let desktop_presented = frame_info.LastPresentTime != 0;
-                let need_copy = if !self.has_frame || crop_moved {
-                    true
-                } else if !desktop_presented {
-                    false
-                } else {
-                    self.frame_touches_pill(&dupl, &frame_info, pill_screen)
-                };
+                let mut pill_dirty = !had_frame;
 
-                if need_copy {
+                if !had_frame || desktop_presented {
+                    if had_frame {
+                        pill_dirty = self.frame_touches_pill(&dupl, &frame_info, pill_screen);
+                    }
                     if let Some(res) = resource {
                         if let Ok(src_tex) = res.cast::<ID3D11Texture2D>() {
-                            let crop = clamp_crop(win_screen, self.dupl_output_rect, BLUR_PAD_PX);
-                            copied = self.copy_crop_gpu(&src_tex, crop);
+                            if self.copy_full_monitor_gpu(&src_tex) {
+                                self.has_frame = true;
+                            }
                         }
                     }
                 }
                 unsafe {
                     let _ = dupl.ReleaseFrame();
                 }
-                if copied {
-                    self.has_frame = true;
-                }
-                copied
+                pill_dirty && self.has_frame
             }
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                 self.last_capture_ms = now_ms;
@@ -254,7 +245,6 @@ impl GpuBackdropEngine {
                     return true;
                 }
             }
-            // Also check moved rects (e.g. scrolling window underneath island).
             let max_moves = (info.TotalMetadataBufferSize as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>()).max(1);
             if self.move_buf.len() < max_moves {
                 self.move_buf.resize(max_moves, DXGI_OUTDUPL_MOVE_RECT::default());
@@ -285,7 +275,8 @@ impl GpuBackdropEngine {
         self.has_frame && self.desktop_srv.is_some()
     }
 
-    /// Renders Acrylic or Liquid Glass directly into `rtv` (zero CPU readback).
+    /// Renders Acrylic or Apple Liquid Glass directly into `rtv` (zero CPU readback).
+    #[allow(clippy::too_many_arguments)]
     pub fn render_into(
         &self,
         rtv: &ID3D11RenderTargetView,
@@ -294,14 +285,17 @@ impl GpuBackdropEngine {
         win_origin_px: (i32, i32),
         pill_px: RectF,
         radius_px: f32,
+        corner_n: f32,
         dpi_scale: f32,
         skin: IslandSkin,
         scrim_boost: f32,
+        light_rel: (f32, f32),
+        interactive_gain: f32,
     ) -> bool {
         let Some(ref srv) = self.desktop_srv else {
             return false;
         };
-        if !self.has_frame || self.crop_rect.w <= 0 || self.crop_rect.h <= 0 {
+        if !self.has_frame || self.dupl_output_rect.w <= 0 || self.dupl_output_rect.h <= 0 {
             return false;
         }
 
@@ -314,12 +308,13 @@ impl GpuBackdropEngine {
         let constants = BackdropConstants {
             pill_rect: [pill_px.x, pill_px.y, pill_px.w, pill_px.h],
             screen_offset: [
-                (win_origin_px.0 - self.crop_rect.x) as f32,
-                (win_origin_px.1 - self.crop_rect.y) as f32,
-                1.0 / (self.crop_rect.w as f32),
-                1.0 / (self.crop_rect.h as f32),
+                (win_origin_px.0 - self.dupl_output_rect.x) as f32,
+                (win_origin_px.1 - self.dupl_output_rect.y) as f32,
+                1.0 / (self.dupl_output_rect.w as f32),
+                1.0 / (self.dupl_output_rect.h as f32),
             ],
             style: [radius_px, mode, dpi_scale, scrim_boost],
+            optics: [corner_n, light_rel.0, light_rel.1, interactive_gain],
         };
 
         unsafe {
@@ -395,32 +390,27 @@ impl GpuBackdropEngine {
         }
     }
 
-    fn copy_crop_gpu(&mut self, src: &ID3D11Texture2D, crop: PixelRect) -> bool {
-        if crop.w <= 0 || crop.h <= 0 {
-            return false;
-        }
-        let mut src_desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { src.GetDesc(&mut src_desc) };
+    fn copy_full_monitor_gpu(&mut self, src: &ID3D11Texture2D) -> bool {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { src.GetDesc(&mut desc) };
 
-        let cw = crop.w as u32;
-        let ch = crop.h as u32;
         let need_new = match &self.desktop_tex {
             Some(existing) => {
                 let mut cur = D3D11_TEXTURE2D_DESC::default();
                 unsafe { existing.GetDesc(&mut cur) };
-                cur.Width != cw || cur.Height != ch || cur.Format != src_desc.Format
+                cur.Width != desc.Width || cur.Height != desc.Height || cur.Format != desc.Format
             }
             None => true,
         };
 
         if need_new {
             let tex_desc = D3D11_TEXTURE2D_DESC {
-                Width: cw,
-                Height: ch,
+                Width: desc.Width,
+                Height: desc.Height,
                 MipLevels: 1,
                 ArraySize: 1,
-                Format: src_desc.Format,
-                SampleDesc: src_desc.SampleDesc,
+                Format: desc.Format,
+                SampleDesc: desc.SampleDesc,
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
                 CPUAccessFlags: 0,
@@ -439,46 +429,13 @@ impl GpuBackdropEngine {
             self.desktop_srv = srv;
         }
 
-        let rel_left = (crop.x - self.dupl_output_rect.x).max(0) as u32;
-        let rel_top = (crop.y - self.dupl_output_rect.y).max(0) as u32;
-        let rel_right = (rel_left + cw).min(src_desc.Width);
-        let rel_bottom = (rel_top + ch).min(src_desc.Height);
-        if rel_right <= rel_left || rel_bottom <= rel_top {
-            return false;
-        }
-
-        let src_box = D3D11_BOX {
-            left: rel_left,
-            top: rel_top,
-            front: 0,
-            right: rel_right,
-            bottom: rel_bottom,
-            back: 1,
-        };
-
         if let Some(ref dst) = self.desktop_tex {
-            unsafe {
-                self.ctx.CopySubresourceRegion(dst, 0, 0, 0, 0, src, 0, Some(&src_box));
-            }
-            self.crop_rect = PixelRect::new(
-                self.dupl_output_rect.x + rel_left as i32,
-                self.dupl_output_rect.y + rel_top as i32,
-                (rel_right - rel_left) as i32,
-                (rel_bottom - rel_top) as i32,
-            );
+            unsafe { self.ctx.CopyResource(dst, src) };
             true
         } else {
             false
         }
     }
-}
-
-fn clamp_crop(win: PixelRect, mon: PixelRect, pad: i32) -> PixelRect {
-    let x0 = (win.x - pad).max(mon.x);
-    let y0 = (win.y - pad).max(mon.y);
-    let x1 = (win.right() + pad).min(mon.right());
-    let y1 = (win.bottom() + pad).min(mon.bottom());
-    PixelRect::new(x0, y0, (x1 - x0).max(16), (y1 - y0).max(16))
 }
 
 fn rects_overlap(a: PixelRect, b: RECT) -> bool {
@@ -517,4 +474,15 @@ fn compile_shader(entry: &str, target: &str) -> windows::core::Result<windows::W
         return Err(e);
     }
     Ok(code.unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compile_shader;
+
+    #[test]
+    fn apple_liquid_glass_hlsl_compiles() {
+        assert!(compile_shader("VSMain\0", "vs_5_0\0").is_ok());
+        assert!(compile_shader("PSMain\0", "ps_5_0\0").is_ok());
+    }
 }

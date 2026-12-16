@@ -105,3 +105,57 @@ pub fn rounded_rect_sdf(px: f32, py: f32, rect: RectF, radius: f32) -> f32 {
 pub fn hit_pill(px: f32, py: f32, pill: RectF, radius: f32, slop: f32) -> bool {
     rounded_rect_sdf(px, py, pill, radius) <= slop
 }
+
+/// Builds an Apple-style continuous superellipse (squircle) polygon inside `rect`.
+/// `corner_n = 2.0` produces an exact circular capsule; `corner_n ≈ 4.2–4.5` produces
+/// iOS/macOS continuous corners that morph smoothly from the compact capsule.
+pub fn build_squircle(rect: RectF, radius: f32, corner_n: f32, steps: usize) -> Vec<PointF> {
+    let w = rect.w.max(1.0);
+    let h = rect.h.max(1.0);
+    let n = corner_n.clamp(1.2, 8.0);
+    let r = safe_radius(w, h, radius);
+    if r < 0.75 || steps == 0 {
+        return vec![
+            PointF::new(rect.x, rect.y),
+            PointF::new(rect.x + w, rect.y),
+            PointF::new(rect.x + w, rect.y + h),
+            PointF::new(rect.x, rect.y + h),
+        ];
+    }
+
+    let exp = 2.0 / n;
+    let mut pts = Vec::with_capacity(steps * 4 + 4);
+    let push_pt = |pts: &mut Vec<PointF>, x: f32, y: f32| {
+        if let Some(last) = pts.last() {
+            let dx = last.x - x;
+            let dy = last.y - y;
+            if dx * dx + dy * dy < 0.04 {
+                return;
+            }
+        }
+        pts.push(PointF::new(x, y));
+    };
+
+    let corners = [
+        (rect.x + w - r, rect.y + r, 0u8),         // top-right
+        (rect.x + w - r, rect.y + h - r, 1u8),     // bottom-right
+        (rect.x + r, rect.y + h - r, 2u8),         // bottom-left
+        (rect.x + r, rect.y + r, 3u8),             // top-left
+    ];
+
+    for (cx, cy, q) in corners {
+        for i in 0..=steps {
+            let t = std::f32::consts::FRAC_PI_2 * (i as f32 / steps as f32);
+            let u = t.cos().max(0.0).powf(exp);
+            let v = t.sin().max(0.0).powf(exp);
+            let (x, y) = match q {
+                0 => (cx + r * v, cy - r * u),
+                1 => (cx + r * u, cy + r * v),
+                2 => (cx - r * v, cy + r * u),
+                _ => (cx - r * u, cy - r * v),
+            };
+            push_pt(&mut pts, x, y);
+        }
+    }
+    pts
+}

@@ -1,6 +1,6 @@
 use crate::platform::drag_throw::{DragFinish, DragThrowController};
 use crate::platform::drop_target::{DropEvent, DropRegistration};
-use crate::platform::monitors::{enumerate_monitors, resolve_monitor, MonitorDesc};
+use crate::platform::monitors::{enumerate_monitors, monitor_at, resolve_monitor, MonitorDesc};
 use crate::platform::occlusion::{
     clear_occlude_pending, evaluate_occlusion, running_window_processes, OcclusionWatcher,
 };
@@ -35,8 +35,9 @@ use island_core::touch::{PointerKind, TouchPolicy, TouchSwipeAction};
 use std::mem::size_of;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use windows::Win32::Foundation::{HWND, POINT, RECT, SYSTEMTIME};
+use windows::Win32::Foundation::{HWND, POINT, SYSTEMTIME};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -44,7 +45,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    GetCursorPos, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_SHOWWINDOW,
 };
 
 pub struct AppState {
@@ -63,10 +64,13 @@ pub struct AppState {
     sp_w: Spring,
     sp_h: Spring,
     sp_r: Spring,
+    sp_n: Spring,
     sp_expand: Spring,
     sp_ambient: Spring,
     bounce: LiquidBounce,
     ambient_rgb: [f32; 3],
+    light_rel: (f32, f32),
+    interactive_gain: f32,
     wave_phase: f32,
     glow_phase: f32,
 
@@ -121,6 +125,7 @@ pub struct AppState {
     win_origin_px: (i32, i32),
     host_w_dip: f32,
     host_h_dip: f32,
+    last_rgn_key: Option<(i32, i32, i32, i32, i32)>,
 
     last_tick: Instant,
     pub dirty: bool,
@@ -224,6 +229,7 @@ impl AppState {
             sp_w: Spring::new(SpringConfig::ISLAND, init_frame.width),
             sp_h: Spring::new(SpringConfig::ISLAND, init_frame.height),
             sp_r: Spring::new(SpringConfig::ISLAND, init_frame.radius),
+            sp_n: Spring::new(SpringConfig::ISLAND, init_frame.corner_n),
             sp_expand: Spring::new(SpringConfig::PRESENCE, 0.0),
             sp_ambient: Spring::new(SpringConfig::APPEAR, 0.0),
             bounce: LiquidBounce::new(),
@@ -232,6 +238,8 @@ impl AppState {
                 RgbColor::DEFAULT_ACCENT.g as f32 / 255.0,
                 RgbColor::DEFAULT_ACCENT.b as f32 / 255.0,
             ],
+            light_rel: (-0.4, -0.8),
+            interactive_gain: 0.0,
             wave_phase: 0.0,
             glow_phase: 0.0,
             audio,
@@ -281,6 +289,7 @@ impl AppState {
             win_origin_px: (placed.x, placed.y),
             host_w_dip,
             host_h_dip,
+            last_rgn_key: None,
             last_tick: Instant::now(),
             dirty: true,
             should_exit: false,
@@ -288,13 +297,43 @@ impl AppState {
 
         state.refresh_clock();
         state.recheck_occlusion();
+        let init_pill = state.current_pill_rect();
+        let init_rad = safe_radius(init_pill.w, init_pill.h, state.sp_r.value);
+        state.sync_window_region(init_pill, init_rad);
         state.sync_hit_cache();
         Ok(state)
     }
 
+    /// Shrinks the HWND Win32 region to the exact live pill (+ tiny AA/hover halo) so that
+    /// collapsed states NEVER intercept clicks/hovers on underlying apps from other processes.
+    fn sync_window_region(&mut self, pill: RectF, radius: f32) {
+        let s = self.compositor.dpi_scale.max(0.5);
+        let pad_dip = if self.director.show_as_dot() { 10.0 } else { 4.0 };
+        let x1 = ((pill.x - pad_dip) * s).floor().max(0.0) as i32;
+        let y1 = ((pill.y - pad_dip) * s).floor().max(0.0) as i32;
+        let x2 = ((pill.right() + pad_dip) * s).ceil().min(self.compositor.swap_w as f32) as i32;
+        let y2 = ((pill.bottom() + pad_dip) * s).ceil().min(self.compositor.swap_h as f32) as i32;
+        let diam = ((radius + pad_dip) * 2.0 * s).round().max(4.0) as i32;
+        let key = (x1, y1, x2, y2, diam);
+        if self.last_rgn_key == Some(key) {
+            return;
+        }
+        unsafe {
+            let hrgn = CreateRoundRectRgn(x1, y1, x2 + 1, y2 + 1, diam, diam);
+            if !hrgn.is_invalid() {
+                if SetWindowRgn(self.hwnd, hrgn, false) != 0 {
+                    // System now owns `hrgn` — do NOT call DeleteObject.
+                    self.last_rgn_key = Some(key);
+                } else {
+                    let _ = DeleteObject(hrgn);
+                }
+            }
+        }
+    }
+
     fn sync_hit_cache(&self) {
         let pill = self.current_pill_rect();
-        let radius = safe_radius(self.sp_r.value, pill.w, pill.h);
+        let radius = safe_radius(pill.w, pill.h, self.sp_r.value);
         update_hit_cache(HitTestCache {
             pill,
             radius,
@@ -323,7 +362,7 @@ impl AppState {
 
     pub fn current_radius(&self) -> f32 {
         let pill = self.current_pill_rect();
-        safe_radius(self.sp_r.value, pill.w, pill.h)
+        safe_radius(pill.w, pill.h, self.sp_r.value)
     }
 
     pub fn hit_test_screen(&self, screen_x: i32, screen_y: i32) -> bool {
@@ -349,17 +388,6 @@ impl AppState {
     fn client_px_to_dip(&self, cx: i32, cy: i32) -> PointF {
         let scale = self.compositor.dpi_scale.max(0.5);
         PointF::new(cx as f32 / scale, cy as f32 / scale)
-    }
-
-    fn sync_win_origin(&mut self) {
-        let mut rc = RECT::default();
-        if unsafe { GetWindowRect(self.hwnd, &mut rc).is_ok() } {
-            let next = (rc.left, rc.top);
-            if next != self.win_origin_px {
-                self.win_origin_px = next;
-                self.dirty = true;
-            }
-        }
     }
 
     fn update_ambient(&mut self) {
@@ -646,8 +674,7 @@ impl AppState {
         }
 
         if self.drag.is_armed() {
-            self.drag.on_move(self.hwnd, self.anchor, self.director.mode, self.compositor.dpi_scale);
-            self.sync_win_origin();
+            self.drag.on_move(self.anchor, self.director.mode, self.compositor.dpi_scale);
             if self.drag.is_dragging() {
                 self.pressed_action = None;
                 self.pressed_pt = None;
@@ -664,7 +691,7 @@ impl AppState {
 
         if self.hover_pt != Some(pt) {
             self.hover_pt = Some(pt);
-            if self.director.expanded {
+            if self.director.expanded || self.settings.skin().is_translucent() {
                 self.dirty = true;
             }
         }
@@ -750,7 +777,8 @@ impl AppState {
             let s = self.compositor.dpi_scale;
             let center_off = ((pill.x + pill.w * 0.5) * s, (pill.y + pill.h * 0.5) * s);
             let half_px = (pill.w * 0.5 * s, pill.h * 0.5 * s);
-            let finish = self.drag.finish(self.hwnd, center_off, half_px, &self.monitors);
+            let win_size = (self.compositor.swap_w as i32, self.compositor.swap_h as i32);
+            let finish = self.drag.finish(self.win_origin_px, win_size, center_off, half_px, &self.monitors);
             match finish {
                 DragFinish::Click => {
                     let now = self.now_ms();
@@ -788,7 +816,6 @@ impl AppState {
                 }
                 DragFinish::None => {}
             }
-            self.sync_win_origin();
             self.dirty = true;
         }
     }
@@ -1110,7 +1137,11 @@ impl AppState {
     }
 
     fn apply_snap_result(&mut self, anchor: DockAnchor, monitor_device: Option<String>) {
-        let old_orient = self.anchor.orientation();
+        let old_anchor = self.anchor;
+        let old_orient = old_anchor.orientation();
+        let old_pill = self.current_pill_rect();
+        let dpi = self.compositor.dpi_scale;
+
         self.anchor = anchor;
         self.settings.monitor_device_name = monitor_device.clone();
         if let Some(m) = resolve_monitor(&self.monitors, monitor_device.as_deref()).cloned() {
@@ -1118,8 +1149,23 @@ impl AppState {
         }
         remember_dock(&mut self.settings.docks, &self.current_monitor.device_name, anchor);
         save_settings(&self.settings);
+
         if old_orient != anchor.orientation() {
             self.apply_host_placement(false);
+        } else if old_anchor != anchor {
+            // Keep the pill at the exact same screen pixel when anchor offset changes inside the host window.
+            let (new_ox, new_oy) = pill_offset(anchor, self.host_w_dip, self.host_h_dip, old_pill.w, old_pill.h);
+            let adj_x = self.win_origin_px.0 + ((old_pill.x - new_ox) * dpi).round() as i32;
+            let adj_y = self.win_origin_px.1 + ((old_pill.y - new_oy) * dpi).round() as i32;
+            let target = place_window(
+                anchor,
+                self.current_monitor.work,
+                self.compositor.swap_w as i32,
+                self.compositor.swap_h as i32,
+            );
+            self.win_origin_px = (adj_x, adj_y);
+            self.drag.begin_glide(adj_x, adj_y, target.x, target.y);
+            self.last_rgn_key = None;
         }
     }
 
@@ -1148,10 +1194,11 @@ impl AppState {
                     target.y,
                     target.w,
                     target.h,
-                    SWP_NOACTIVATE,
+                    SWP_NOACTIVATE | SWP_NOREDRAW,
                 );
             }
             self.win_origin_px = (target.x, target.y);
+            self.last_rgn_key = None;
         }
     }
 
@@ -1170,16 +1217,37 @@ impl AppState {
             self.dirty = true;
         }
 
-        // 2. Step inertial throw / magnetic glide
-        if self.drag.is_moving() {
+        // 2. Gather atomic drag / inertial throw / magnetic glide position (rendered BEFORE moving HWND!)
+        let mut pending_move = self.drag.take_pending_pos();
+        if self.drag.is_moving() && pending_move.is_none() {
             let pill = self.current_pill_rect();
             let s = self.compositor.dpi_scale;
             let center_off = ((pill.x + pill.w * 0.5) * s, (pill.y + pill.h * 0.5) * s);
-            if let Some((anchor, mon_dev)) = self.drag.step_motion(dt, self.hwnd, center_off, &self.monitors) {
+            let win_size = (self.compositor.swap_w as i32, self.compositor.swap_h as i32);
+            let (next_pos, snapped) = self.drag.step_motion(dt, win_size, center_off, &self.monitors);
+            if let Some(pos) = next_pos {
+                pending_move = Some(pos);
+            }
+            if let Some((anchor, mon_dev)) = snapped {
                 self.apply_snap_result(anchor, mon_dev);
             }
-            self.sync_win_origin();
-            self.dirty = true;
+        }
+        if let Some((nx, ny)) = pending_move {
+            if (nx, ny) != self.win_origin_px {
+                self.win_origin_px = (nx, ny);
+                let pill = self.current_pill_rect();
+                let s = self.compositor.dpi_scale;
+                let cx = nx + ((pill.x + pill.w * 0.5) * s).round() as i32;
+                let cy = ny + ((pill.y + pill.h * 0.5) * s).round() as i32;
+                if let Some(mon) = monitor_at(&self.monitors, cx, cy).cloned() {
+                    if mon.device_name != self.current_monitor.device_name {
+                        self.current_monitor = mon;
+                    }
+                }
+                self.dirty = true;
+            } else {
+                pending_move = None;
+            }
         }
 
         // 3. Outside click / Escape dismissal while QuickMenu or TouchSession is open
@@ -1230,6 +1298,7 @@ impl AppState {
         self.sp_w.target = target_frame.width;
         self.sp_h.target = target_frame.height;
         self.sp_r.target = target_frame.radius;
+        self.sp_n.target = target_frame.corner_n;
         self.sp_expand.target = if self.director.expanded { 1.0 } else { 0.0 };
         self.sp_ambient.target = if self.settings.show_ambient_glow && self.media.is_open && !self.director.show_as_dot() {
             1.0
@@ -1238,7 +1307,14 @@ impl AppState {
         };
 
         let mut anim_changed = false;
-        for sp in [&mut self.sp_w, &mut self.sp_h, &mut self.sp_r, &mut self.sp_expand, &mut self.sp_ambient] {
+        for sp in [
+            &mut self.sp_w,
+            &mut self.sp_h,
+            &mut self.sp_r,
+            &mut self.sp_n,
+            &mut self.sp_expand,
+            &mut self.sp_ambient,
+        ] {
             let before = sp.value;
             if !sp.is_settled(0.002, 0.01) {
                 sp.step(dt);
@@ -1251,6 +1327,38 @@ impl AppState {
         if self.drag.is_moving() || !self.bounce.is_settled() {
             self.bounce.step(dt, self.drag.is_moving(), vx, vy);
             anim_changed = true;
+        }
+
+        // Smooth interactive Apple Liquid Glass specular highlight tracking cursor / drag motion
+        let pill_for_light = self.current_pill_rect();
+        let (tgt_lx, tgt_ly, tgt_gain) = if self.drag.is_moving() {
+            let speed = (vx * vx + vy * vy).sqrt();
+            if speed > 20.0 {
+                ((-vx / speed).clamp(-1.0, 1.0), (-vy / speed).clamp(-1.0, 1.0), (speed / 900.0).clamp(0.35, 1.0))
+            } else {
+                (-0.4, -0.8, 0.45)
+            }
+        } else if let Some(pt) = self.hover_pt {
+            let nx = ((pt.x - (pill_for_light.x + pill_for_light.w * 0.5)) / (pill_for_light.w * 0.5).max(1.0)).clamp(-1.0, 1.0);
+            let ny = ((pt.y - (pill_for_light.y + pill_for_light.h * 0.5)) / (pill_for_light.h * 0.5).max(1.0)).clamp(-1.0, 1.0);
+            (nx, ny, 0.85)
+        } else {
+            (-0.4, -0.8, 0.0)
+        };
+        let l_blend = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
+        let dlx = tgt_lx - self.light_rel.0;
+        let dly = tgt_ly - self.light_rel.1;
+        let dg = tgt_gain - self.interactive_gain;
+        if dlx.abs() > 0.006 || dly.abs() > 0.006 || dg.abs() > 0.006 {
+            self.light_rel.0 += dlx * l_blend;
+            self.light_rel.1 += dly * l_blend;
+            self.interactive_gain += dg * l_blend;
+            if self.settings.skin().is_translucent() {
+                anim_changed = true;
+            }
+        } else {
+            self.light_rel = (tgt_lx, tgt_ly);
+            self.interactive_gain = tgt_gain;
         }
 
         // Smooth ambient RGB lerp
@@ -1288,7 +1396,7 @@ impl AppState {
             anim_changed = true;
         }
 
-        // 7. Zero-readback cropped & dirty-rect-aware GPU backdrop polling
+        // 7. Zero-readback full-monitor dirty-rect-aware GPU backdrop polling
         let skin = self.settings.skin();
         let active_skin = if self.director.show_as_dot() {
             island_core::settings::IslandSkin::Default
@@ -1297,12 +1405,6 @@ impl AppState {
         };
         let pill_now = self.current_pill_rect();
         let dpi_s = self.compositor.dpi_scale;
-        let win_screen = PixelRect::new(
-            self.win_origin_px.0,
-            self.win_origin_px.1,
-            self.compositor.swap_w as i32,
-            self.compositor.swap_h as i32,
-        );
         let pill_screen = PixelRect::new(
             self.win_origin_px.0 + (pill_now.x * dpi_s).floor() as i32,
             self.win_origin_px.1 + (pill_now.y * dpi_s).floor() as i32,
@@ -1318,7 +1420,6 @@ impl AppState {
             self.hwnd,
             active_skin,
             self.current_monitor.bounds,
-            win_screen,
             pill_screen,
             now_ms,
             backdrop_interval,
@@ -1333,11 +1434,15 @@ impl AppState {
             return;
         }
         self.dirty = false;
+
+        // 8. Sync cross-process click-through region & lock-free hit cache to exact live pill
+        let pill = self.current_pill_rect();
+        let radius = safe_radius(pill.w, pill.h, self.sp_r.value);
+        let corner_n = self.sp_n.value.clamp(2.0, 5.0);
+        self.sync_window_region(pill, radius);
         self.sync_hit_cache();
 
-        // 8. Render frame via DirectComposition + Direct2D + HLSL glass shader
-        let pill = self.current_pill_rect();
-        let radius = safe_radius(self.sp_r.value, pill.w, pill.h);
+        // 9. Render frame via DirectComposition + Direct2D + Apple Liquid Glass HLSL shader
         let scrim_boost = match self.director.mode {
             IslandMode::QuickMenu | IslandMode::Shelf | IslandMode::ClipboardHistory => 0.14,
             _ if self.director.expanded => 0.08,
@@ -1347,8 +1452,11 @@ impl AppState {
             self.win_origin_px,
             pill,
             radius,
+            corner_n,
             active_skin,
             scrim_boost,
+            self.light_rel,
+            self.interactive_gain,
         );
 
         let ambient_color = RgbColor::new(
@@ -1360,6 +1468,7 @@ impl AppState {
         let snap = RenderSnapshot {
             pill,
             radius,
+            corner_n,
             mode: self.director.mode,
             expanded: self.director.expanded,
             show_as_dot: self.director.show_as_dot(),
@@ -1407,7 +1516,8 @@ impl AppState {
         };
 
         render_island(&self.compositor, &snap, &mut self.hits);
-        self.compositor.end_frame();
+        self.compositor
+            .present_and_commit(pending_move.map(|(x, y)| (self.hwnd, x, y)));
     }
 
     fn poll_external_dismiss(&mut self) {
@@ -1446,9 +1556,11 @@ impl AppState {
         let springs_moving = !self.sp_w.is_settled(0.002, 0.01)
             || !self.sp_h.is_settled(0.002, 0.01)
             || !self.sp_r.is_settled(0.002, 0.01)
+            || !self.sp_n.is_settled(0.002, 0.01)
             || !self.sp_expand.is_settled(0.002, 0.01)
             || !self.sp_ambient.is_settled(0.002, 0.01)
-            || !self.bounce.is_settled();
+            || !self.bounce.is_settled()
+            || (self.settings.skin().is_translucent() && self.hover_pt.is_none() && self.interactive_gain > 0.006);
 
         let animating = springs_moving || self.drag.is_moving() || self.drag.is_armed();
         let media_wave_active =

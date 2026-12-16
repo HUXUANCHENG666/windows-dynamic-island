@@ -16,7 +16,7 @@ pub mod touch;
 mod tests {
     use crate::clipboard::ClipboardHistoryStore;
     use crate::director::IslandDirector;
-    use crate::geometry::{hit_pill, RectF};
+    use crate::geometry::{build_squircle, hit_pill, safe_radius, RectF};
     use crate::glow::{EdgeGlowKind, GlowPolicy};
     use crate::layout::{nearest_anchor, AmbientKind, DockAnchor, IslandMetrics, IslandMode, IslandOrientation};
     use crate::media::{extract_dominant_accent, RgbColor};
@@ -214,6 +214,12 @@ mod tests {
             DockAnchor::RightCenter
         );
         let qm = IslandMetrics::frame_for(IslandMode::QuickMenu, true, IslandOrientation::Horizontal, IdleCapsuleStyle::Clock);
-        assert!(qm.width > 400.0 && qm.height > 300.0);
+        assert!(qm.width > 400.0 && qm.height > 300.0 && qm.corner_n > 3.5);
+
+        // Verify compact capsule keeps full half-height radius and builds closed squircle points
+        let idle = IslandMetrics::frame_for(IslandMode::Idle, false, IslandOrientation::Horizontal, IdleCapsuleStyle::Clock);
+        assert!((safe_radius(idle.width, idle.height, idle.radius) - idle.height * 0.5).abs() < 0.01);
+        let sq = build_squircle(RectF::new(0.0, 0.0, idle.width, idle.height), idle.radius, idle.corner_n, 12);
+        assert!(sq.len() >= 40);
     }
 }

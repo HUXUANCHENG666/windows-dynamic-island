@@ -105,22 +105,24 @@ pub struct IslandFrame {
     pub width: f32,
     pub height: f32,
     pub radius: f32,
+    pub corner_n: f32,
 }
 
 pub struct IslandMetrics;
 
 impl IslandMetrics {
-    pub const WINDOW_W: f32 = 580.0;
+    pub const WINDOW_W: f32 = 600.0;
     pub const WINDOW_H: f32 = 420.0;
-    pub const V_WINDOW_W: f32 = 380.0;
-    pub const V_WINDOW_H: f32 = 560.0;
-    pub const EDGE_MARGIN: f32 = 10.0;
+    pub const V_WINDOW_W: f32 = 400.0;
+    pub const V_WINDOW_H: f32 = 580.0;
+    pub const EDGE_MARGIN: f32 = 8.0;
     pub const HIT_SLOP: f32 = 14.0;
 
     pub const STEALTH_DOT: IslandFrame = IslandFrame {
-        width: 14.0,
-        height: 14.0,
-        radius: 7.0,
+        width: 12.0,
+        height: 12.0,
+        radius: 6.0,
+        corner_n: 2.0,
     };
 
     pub fn host_dip(orientation: IslandOrientation) -> (f32, f32) {
@@ -146,36 +148,36 @@ impl IslandMetrics {
         match mode {
             IslandMode::Idle => {
                 if expanded {
-                    Self::card(436.0, 194.0, 38.0)
+                    Self::card(468.0, 198.0, 46.0, 4.25)
                 } else {
                     let w = match idle_style {
-                        IdleCapsuleStyle::Minimal => 128.0,
-                        IdleCapsuleStyle::Clock => 156.0,
-                        IdleCapsuleStyle::Stats => 216.0,
-                        IdleCapsuleStyle::ClockAndStats => 256.0,
+                        IdleCapsuleStyle::Minimal => 130.0,
+                        IdleCapsuleStyle::Clock => 160.0,
+                        IdleCapsuleStyle::Stats => 220.0,
+                        IdleCapsuleStyle::ClockAndStats => 258.0,
                     };
-                    Self::pill(w, 36.0)
+                    Self::pill(w, 37.0)
                 }
             }
             IslandMode::Media => {
                 if expanded {
-                    Self::card(420.0, 182.0, 40.0)
+                    Self::card(428.0, 184.0, 52.0, 4.5)
                 } else {
-                    Self::pill(192.0, 42.0)
+                    Self::pill(188.0, 44.0)
                 }
             }
             IslandMode::Timer => {
                 if expanded {
-                    Self::card(340.0, 172.0, 38.0)
+                    Self::card(340.0, 172.0, 50.0, 4.4)
                 } else {
-                    Self::pill(168.0, 42.0)
+                    Self::pill(168.0, 44.0)
                 }
             }
-            IslandMode::Volume | IslandMode::Battery => Self::pill(312.0, 72.0),
-            IslandMode::Toast => Self::card(396.0, 112.0, 34.0),
-            IslandMode::Shelf => Self::card(448.0, 248.0, 36.0),
-            IslandMode::ClipboardHistory => Self::card(440.0, 256.0, 36.0),
-            IslandMode::QuickMenu => Self::card(520.0, 376.0, 34.0),
+            IslandMode::Volume | IslandMode::Battery => Self::pill(316.0, 76.0),
+            IslandMode::Toast => Self::card(400.0, 120.0, 40.0, 3.3),
+            IslandMode::Shelf => Self::card(448.0, 246.0, 42.0, 4.1),
+            IslandMode::ClipboardHistory => Self::card(440.0, 258.0, 42.0, 4.1),
+            IslandMode::QuickMenu => Self::card(540.0, 372.0, 38.0, 4.2),
         }
     }
 
@@ -183,44 +185,50 @@ impl IslandMetrics {
         match mode {
             IslandMode::Idle => {
                 if expanded {
-                    Self::card(236.0, 304.0, 36.0)
+                    Self::card(222.0, 312.0, 40.0, 4.25)
                 } else {
-                    Self::pill(38.0, 128.0)
+                    Self::pill(37.0, 130.0)
                 }
             }
             IslandMode::Media => {
                 if expanded {
-                    Self::card(252.0, 396.0, 38.0)
+                    Self::card(248.0, 436.0, 44.0, 4.5)
                 } else {
-                    Self::pill(52.0, 184.0)
+                    Self::pill(56.0, 188.0)
                 }
             }
             IslandMode::Timer => {
                 if expanded {
-                    Self::card(236.0, 348.0, 36.0)
+                    Self::card(230.0, 382.0, 42.0, 4.4)
                 } else {
-                    Self::pill(52.0, 152.0)
+                    Self::pill(56.0, 156.0)
                 }
             }
-            IslandMode::Volume | IslandMode::Battery => Self::card(192.0, 176.0, 34.0),
-            IslandMode::Toast => Self::card(244.0, 220.0, 34.0),
-            IslandMode::Shelf => Self::card(260.0, 380.0, 34.0),
-            IslandMode::ClipboardHistory => Self::card(260.0, 396.0, 34.0),
-            IslandMode::QuickMenu => Self::card(340.0, 500.0, 34.0),
+            IslandMode::Volume | IslandMode::Battery => Self::pill(176.0, 196.0),
+            IslandMode::Toast => Self::card(220.0, 268.0, 36.0, 3.3),
+            IslandMode::Shelf => Self::card(248.0, 390.0, 40.0, 4.1),
+            IslandMode::ClipboardHistory => Self::card(248.0, 408.0, 40.0, 4.1),
+            IslandMode::QuickMenu => Self::card(340.0, 516.0, 38.0, 4.2),
         }
     }
 
     const fn pill(w: f32, h: f32) -> IslandFrame {
         let r = if w < h { w * 0.5 } else { h * 0.5 };
-        IslandFrame { width: w, height: h, radius: r }
+        IslandFrame {
+            width: w,
+            height: h,
+            radius: r,
+            corner_n: 2.0,
+        }
     }
 
-    const fn card(w: f32, h: f32, r: f32) -> IslandFrame {
+    const fn card(w: f32, h: f32, r: f32, corner_n: f32) -> IslandFrame {
         let max_r = if w < h { w * 0.5 } else { h * 0.5 };
         IslandFrame {
             width: w,
             height: h,
             radius: if r < max_r { r } else { max_r },
+            corner_n,
         }
     }
 }

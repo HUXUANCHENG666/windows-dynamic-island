@@ -84,6 +84,7 @@ pub struct HitRegion {
 pub struct RenderSnapshot<'a> {
     pub pill: RectF,
     pub radius: f32,
+    pub corner_n: f32,
     pub mode: IslandMode,
     pub expanded: bool,
     pub show_as_dot: bool,
@@ -133,68 +134,159 @@ pub struct RenderSnapshot<'a> {
 pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Vec<HitRegion>) {
     hits.clear();
     let d2d = &comp.d2d_ctx;
-    let rr = D2D1_ROUNDED_RECT {
-        rect: to_d2d(snap.pill),
-        radiusX: snap.radius,
-        radiusY: snap.radius,
-    };
+    let p = snap.pill;
 
-    // 1. Pill background fill (Classic obsidian or fallback translucent frosted shell when DDA unavailable)
+    // Build exact Apple continuous superellipse (`Squircle`) matching v2 & HLSL `sdSquircle`.
+    let outer_path = comp.create_squircle_geometry(p, snap.radius, snap.corner_n).ok();
+    let stroke_pill = p.inset(0.75);
+    let stroke_path = comp
+        .create_squircle_geometry(stroke_pill, (snap.radius - 0.75).max(1.0), snap.corner_n)
+        .ok();
+
+    // 1. Pill background fill:
+    //    - Classic Black: exact v2 3-stop obsidian vertical gradient (#181818 -> #080808 -> #000000)
+    //    - Translucent fallback (only if DXGI DDA unavailable): frosted gradient glass shell
     if !snap.gpu_shaded {
-        match snap.skin {
-            IslandSkin::Default => {
-                comp.set_rgba8(14, 17, 23, 248);
-                unsafe { d2d.FillRoundedRectangle(&rr, &comp.brush) };
-            }
-            IslandSkin::Acrylic => {
-                comp.set_rgba8(18, 24, 34, 214);
-                unsafe { d2d.FillRoundedRectangle(&rr, &comp.brush) };
-            }
-            IslandSkin::Glass => {
-                comp.set_rgba8(14, 20, 30, 176);
-                unsafe { d2d.FillRoundedRectangle(&rr, &comp.brush) };
+        if let Some(ref geom) = outer_path {
+            match snap.skin {
+                IslandSkin::Default => {
+                    if let Ok(grad) = comp.create_linear_gradient(
+                        (p.x, p.y),
+                        (p.x, p.bottom()),
+                        &[
+                            (0.0, (24, 24, 24, 255)),
+                            (0.42, (8, 8, 8, 255)),
+                            (1.0, (0, 0, 0, 255)),
+                        ],
+                    ) {
+                        unsafe { d2d.FillGeometry(geom, &grad, None) };
+                    } else {
+                        comp.set_rgba8(10, 10, 12, 255);
+                        unsafe { d2d.FillGeometry(geom, &comp.brush, None) };
+                    }
+                }
+                IslandSkin::Acrylic => {
+                    if let Ok(grad) = comp.create_linear_gradient(
+                        (p.x, p.y),
+                        (p.x, p.bottom()),
+                        &[
+                            (0.0, (32, 42, 56, 206)),
+                            (0.45, (18, 24, 34, 214)),
+                            (1.0, (12, 16, 24, 224)),
+                        ],
+                    ) {
+                        unsafe { d2d.FillGeometry(geom, &grad, None) };
+                    }
+                }
+                IslandSkin::Glass => {
+                    if let Ok(grad) = comp.create_linear_gradient(
+                        (p.x, p.y),
+                        (p.x, p.bottom()),
+                        &[
+                            (0.0, (44, 60, 82, 168)),
+                            (0.5, (16, 24, 36, 174)),
+                            (1.0, (26, 38, 54, 184)),
+                        ],
+                    ) {
+                        unsafe { d2d.FillGeometry(geom, &grad, None) };
+                    }
+                }
             }
         }
     }
 
-    // 2. Subtle album-art ambient glow inside pill
+    // 2. Subtle album-art ambient glow inside squircle
     if snap.ambient_alpha > 0.01 && !snap.show_as_dot {
-        let (r, g, b, a) = snap.ambient_color.as_f32_rgba(snap.ambient_alpha * 0.24);
-        comp.set_color(r, g, b, a);
-        unsafe { d2d.FillRoundedRectangle(&rr, &comp.brush) };
+        if let Some(ref geom) = outer_path {
+            let (r, g, b, a) = snap.ambient_color.as_f32_rgba(snap.ambient_alpha * 0.24);
+            comp.set_color(r, g, b, a);
+            unsafe { d2d.FillGeometry(geom, &comp.brush, None) };
+        }
     }
 
-    // 3. Outer crisp rim stroke
-    let stroke_rr = D2D1_ROUNDED_RECT {
-        rect: to_d2d(snap.pill.inset(0.7)),
-        radiusX: (snap.radius - 0.7).max(1.0),
-        radiusY: (snap.radius - 0.7).max(1.0),
-    };
-    if snap.skin.is_translucent() {
-        comp.set_rgba8(235, 246, 255, 138);
-    } else {
-        comp.set_rgba8(255, 255, 255, 36);
-    }
-    unsafe { d2d.DrawRoundedRectangle(&stroke_rr, &comp.brush, 1.3, None) };
+    // 3. Apple Liquid Glass specular gradient rim / Classic obsidian hairline bevel
+    if let Some(ref sgeom) = stroke_path {
+        if snap.skin == IslandSkin::Glass {
+            // Dual-layer Apple Liquid Glass diagonal specular rim:
+            // Bright diamond top-left highlight -> sheer crystal mid -> crisp bottom-right counter-reflection.
+            if let Ok(rim) = comp.create_linear_gradient(
+                (p.x + p.w * 0.04, p.y),
+                (p.x + p.w * 0.96, p.bottom()),
+                &[
+                    (0.0, (255, 255, 255, 232)),
+                    (0.22, (238, 249, 255, 160)),
+                    (0.50, (206, 232, 248, 72)),
+                    (0.82, (232, 246, 255, 138)),
+                    (1.0, (255, 255, 255, 200)),
+                ],
+            ) {
+                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.5, None) };
+            }
+            // Delicate inner specular reflection lip (1.8px inset)
+            if !snap.show_as_dot {
+                let inner_r = p.inset(2.1);
+                if let Ok(igeom) =
+                    comp.create_squircle_geometry(inner_r, (snap.radius - 2.1).max(1.0), snap.corner_n)
+                {
+                    if let Ok(lip) = comp.create_linear_gradient(
+                        (p.x, p.y),
+                        (p.x, p.bottom()),
+                        &[
+                            (0.0, (255, 255, 255, 92)),
+                            (0.28, (255, 255, 255, 14)),
+                            (0.76, (255, 255, 255, 0)),
+                            (1.0, (216, 238, 255, 58)),
+                        ],
+                    ) {
+                        unsafe { d2d.DrawGeometry(&igeom, &lip, 1.0, None) };
+                    }
+                }
+            }
+        } else if snap.skin == IslandSkin::Acrylic {
+            if let Ok(rim) = comp.create_linear_gradient(
+                (p.x + p.w * 0.05, p.y),
+                (p.x + p.w * 0.95, p.bottom()),
+                &[
+                    (0.0, (246, 252, 255, 188)),
+                    (0.38, (255, 255, 255, 118)),
+                    (1.0, (204, 228, 244, 108)),
+                ],
+            ) {
+                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.35, None) };
+            }
+        } else {
+            // Classic Black hardware top-bevel hairline matching v2 Palette
+            if let Ok(rim) = comp.create_linear_gradient(
+                (p.x, p.y),
+                (p.x, p.bottom()),
+                &[
+                    (0.0, (255, 255, 255, 58)),
+                    (0.35, (255, 255, 255, 28)),
+                    (1.0, (255, 255, 255, 16)),
+                ],
+            ) {
+                unsafe { d2d.DrawGeometry(sgeom, &rim, 1.35, None) };
+            }
+        }
 
-    // 4. Dynamic edge breathing glow stroke
-    if snap.edge_glow.opacity > 0.02 && !snap.show_as_dot {
-        let (r, g, b, a) = snap.edge_glow.color.as_f32_rgba(snap.edge_glow.opacity * 0.85);
-        comp.set_color(r, g, b, a);
-        unsafe { d2d.DrawRoundedRectangle(&stroke_rr, &comp.brush, 2.0, None) };
+        // 4. Dynamic edge breathing glow stroke
+        if snap.edge_glow.opacity > 0.02 && !snap.show_as_dot {
+            let (r, g, b, a) = snap.edge_glow.color.as_f32_rgba(snap.edge_glow.opacity * 0.85);
+            comp.set_color(r, g, b, a);
+            unsafe { d2d.DrawGeometry(sgeom, &comp.brush, 2.0, None) };
+        }
     }
 
     if snap.show_as_dot {
-        // Subtle glowing center dot when occluded/stealth
-        comp.set_rgba8(240, 246, 252, 210);
-        let cx = snap.pill.x + snap.pill.w * 0.5;
-        let cy = snap.pill.y + snap.pill.h * 0.5;
+        comp.set_rgba8(244, 248, 252, 225);
+        let cx = p.x + p.w * 0.5;
+        let cy = p.y + p.h * 0.5;
         unsafe {
             d2d.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: D2D_POINT_2F { x: cx, y: cy },
-                    radiusX: 2.5,
-                    radiusY: 2.5,
+                    radiusX: 2.2,
+                    radiusY: 2.2,
                 },
                 &comp.brush,
             );
@@ -202,17 +294,11 @@ pub fn render_island(comp: &Compositor, snap: &RenderSnapshot<'_>, hits: &mut Ve
         return;
     }
 
-    // 5. Clip inner content strictly to the rounded pill geometry
-    let clip_geom: Option<ID2D1Geometry> = unsafe {
-        comp.d2d_factory
-            .CreateRoundedRectangleGeometry(&rr)
-            .ok()
-            .and_then(|g| g.cast().ok())
-    };
+    // 5. Clip inner content strictly to the squircle geometry
     let mut layer_pushed = false;
-    if let Some(geom) = clip_geom {
+    if let Some(geom) = outer_path.and_then(|g| g.cast::<ID2D1Geometry>().ok()) {
         let params = D2D1_LAYER_PARAMETERS1 {
-            contentBounds: to_d2d(snap.pill),
+            contentBounds: to_d2d(p),
             geometricMask: ManuallyDrop::new(Some(geom)),
             maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             maskTransform: Matrix3x2::identity(),
@@ -266,33 +352,45 @@ fn draw_compact_idle(comp: &Compositor, snap: &RenderSnapshot<'_>) {
             IdleCapsuleStyle::Stats => format!("{}%", snap.stats.cpu_percent),
             _ => snap.clock_hm.replace(':', "\n"),
         };
-        draw_text(comp, &label, p.inset(2.0), &comp.formats.clock_compact, (242, 246, 250, (240.0 * alpha) as u8));
+        draw_text(
+            comp,
+            &label,
+            p.inset(2.0),
+            &comp.formats.clock_compact,
+            (248, 250, 252, (245.0 * alpha) as u8),
+        );
         return;
     }
 
     match style {
         IdleCapsuleStyle::Clock => {
-            draw_text(comp, snap.clock_hm, p, &comp.formats.clock_compact, (244, 248, 252, (245.0 * alpha) as u8));
+            draw_text(
+                comp,
+                snap.clock_hm,
+                p,
+                &comp.formats.clock_compact,
+                (252, 253, 255, (248.0 * alpha) as u8),
+            );
         }
         IdleCapsuleStyle::Stats => {
             let dot_color = load_dot_color(snap.stats.cpu_percent);
-            fill_circle(comp, p.x + 18.0, p.y + p.h * 0.5, 3.2, dot_color);
+            fill_circle(comp, p.x + 18.0, p.y + p.h * 0.5, 3.0, dot_color);
             let txt = format_compact_capsule(snap.stats);
             draw_text(
                 comp,
                 &txt,
-                RectF::new(p.x + 26.0, p.y, p.w - 34.0, p.h),
+                RectF::new(p.x + 26.0, p.y, p.w - 38.0, p.h),
                 &comp.formats.small,
-                (232, 238, 245, (238.0 * alpha) as u8),
+                (240, 245, 252, (240.0 * alpha) as u8),
             );
         }
         IdleCapsuleStyle::ClockAndStats => {
             draw_text(
                 comp,
                 snap.clock_hm,
-                RectF::new(p.x + 14.0, p.y, 48.0, p.h),
+                RectF::new(p.x + 14.0, p.y, 46.0, p.h),
                 &comp.formats.clock_compact,
-                (244, 248, 252, (245.0 * alpha) as u8),
+                (252, 253, 255, (248.0 * alpha) as u8),
             );
             let dot_color = load_dot_color(snap.stats.cpu_percent);
             fill_circle(comp, p.x + 70.0, p.y + p.h * 0.5, 3.0, dot_color);
@@ -300,9 +398,9 @@ fn draw_compact_idle(comp: &Compositor, snap: &RenderSnapshot<'_>) {
             draw_text(
                 comp,
                 &txt,
-                RectF::new(p.x + 78.0, p.y, p.w - 90.0, p.h),
+                RectF::new(p.x + 78.0, p.y, p.w - 92.0, p.h),
                 &comp.formats.small,
-                (224, 232, 240, (230.0 * alpha) as u8),
+                (232, 238, 246, (235.0 * alpha) as u8),
             );
         }
         IdleCapsuleStyle::Minimal => {}
@@ -312,18 +410,17 @@ fn draw_compact_idle(comp: &Compositor, snap: &RenderSnapshot<'_>) {
 fn draw_compact_media(comp: &Compositor, snap: &RenderSnapshot<'_>) {
     let p = snap.pill;
     let vertical = snap.orientation == IslandOrientation::Vertical;
-    let art_size = 26.0;
+    let art_size = 28.0;
     let art_rect = if vertical {
         RectF::new(p.x + (p.w - art_size) * 0.5, p.y + 14.0, art_size, art_size)
     } else {
         RectF::new(p.x + 10.0, p.y + (p.h - art_size) * 0.5, art_size, art_size)
     };
-    draw_album_art(comp, snap.art_bitmap, art_rect, 7.0);
+    draw_album_art(comp, snap.art_bitmap, art_rect, 8.0);
 
-    // 4-bar accent waveform
     let (ar, ag, ab, _) = snap.ambient_color.as_f32_rgba(1.0);
-    comp.set_color(ar, ag, ab, 0.95);
-    let base_x = if vertical { p.x + p.w * 0.5 - 11.0 } else { p.right() - 34.0 };
+    comp.set_color(ar, ag, ab, 0.96);
+    let base_x = if vertical { p.x + p.w * 0.5 - 11.0 } else { p.right() - 36.0 };
     let base_y = if vertical { p.bottom() - 28.0 } else { p.y + p.h * 0.5 };
     for i in 0..4 {
         let phase = snap.wave_phase * (4.2 + i as f32 * 0.9) + i as f32 * 1.1;
@@ -332,7 +429,7 @@ fn draw_compact_media(comp: &Compositor, snap: &RenderSnapshot<'_>) {
         } else {
             0.18
         };
-        let bh = (amp * 16.0).clamp(3.0, 17.0);
+        let bh = (amp * 17.0).clamp(3.0, 18.0);
         let bx = base_x + i as f32 * 6.0;
         let rr = D2D1_ROUNDED_RECT {
             rect: to_d2d(RectF::new(bx, base_y - bh * 0.5, 3.2, bh)),
@@ -345,14 +442,14 @@ fn draw_compact_media(comp: &Compositor, snap: &RenderSnapshot<'_>) {
 
 fn draw_compact_timer(comp: &Compositor, snap: &RenderSnapshot<'_>) {
     let p = snap.pill;
-    fill_circle(comp, p.x + 18.0, p.y + p.h * 0.5, 4.0, (251, 146, 60, 240));
+    fill_circle(comp, p.x + 18.0, p.y + p.h * 0.5, 4.0, (251, 146, 60, 245));
     let label = snap.timer.format_display(snap.now_unix_ms);
     draw_text(
         comp,
         &label,
         RectF::new(p.x + 26.0, p.y, p.w - 34.0, p.h),
         &comp.formats.clock_compact,
-        (246, 248, 250, 245),
+        (252, 253, 255, 248),
     );
 }
 
@@ -365,74 +462,236 @@ fn draw_expanded_idle(
     let p = snap.pill;
     let vertical = snap.orientation == IslandOrientation::Vertical;
 
-    // Top-right `···` menu button
+    // Top-right circular `···` menu button (exact v2 position & 34×34 pill)
     let menu_btn = RectF::new(p.right() - 46.0, p.y + 11.0, 34.0, 34.0);
     draw_button(comp, snap, menu_btn, 17.0, "···", false, glass, UiAction::OpenMenu, hits);
 
-    // System stats pill
+    // Compact auto-fitted centered system stats capsule badge (matches v2 screenshot!)
     let stats_text = if vertical {
         format_compact_capsule(snap.stats)
     } else {
         format_detailed_bar(snap.stats)
     };
-    let badge_w = if vertical { (p.w - 64.0).max(120.0) } else { 316.0 };
+    let est_w = estimate_text_width(&stats_text, 6.2, 11.5) + 24.0;
+    let badge_w = if vertical {
+        est_w.clamp(108.0, p.w - 64.0)
+    } else {
+        est_w.clamp(190.0, p.w - 110.0)
+    };
     let badge_x = if vertical { p.x + 12.0 } else { p.x + (p.w - badge_w) * 0.5 };
-    let badge_rect = RectF::new(badge_x, p.y + 14.0, badge_w, 24.0);
-    fill_pill(comp, badge_rect, 12.0, glass, false);
-    draw_text(comp, &stats_text, badge_rect, &comp.formats.small, (230, 238, 246, 240));
+    let badge_rect = RectF::new(badge_x, p.y + 16.0, badge_w, 23.0);
+    fill_pill(comp, badge_rect, 11.5, glass, false);
+    draw_text(
+        comp,
+        &stats_text,
+        badge_rect,
+        &comp.formats.small_center,
+        (238, 244, 252, 242),
+    );
 
-    // Clock + Date
+    // Crisp Apple Display Clock + Date
     draw_text(
         comp,
         snap.clock_hm,
         RectF::new(p.x + 12.0, p.y + 44.0, p.w - 24.0, 48.0),
         &comp.formats.clock_big,
-        (250, 252, 255, 255),
+        (255, 255, 255, 255),
     );
     draw_text(
         comp,
         snap.clock_date,
-        RectF::new(p.x + 12.0, p.y + 92.0, p.w - 24.0, 22.0),
+        RectF::new(p.x + 12.0, p.y + 94.0, p.w - 24.0, 22.0),
         &comp.formats.body_center,
-        (206, 216, 228, 232),
+        (216, 226, 238, 230),
     );
 
-    // Customizable quick tools row / grid
+    // Customizable quick tools row: exact v2 full-pill chips (height 34, radius 17) with crisp vector icons!
     let tools = snap.visible_tools;
     if tools.is_empty() {
         return;
     }
 
-    let cols = if vertical { 2 } else { tools.len().min(4) };
+    let btn_h = 34.0;
     let gap = 8.0;
-    let btn_h = 36.0;
-    let total_w = p.w - 32.0;
-    let btn_w = ((total_w - gap * (cols.saturating_sub(1) as f32)) / cols.max(1) as f32).min(104.0);
-    let row_w = btn_w * cols as f32 + gap * (cols.saturating_sub(1) as f32);
-    let start_x = p.x + (p.w - row_w) * 0.5;
-    let start_y = p.y + 128.0;
+    if vertical {
+        let cols = 2;
+        let total_w = p.w - 28.0;
+        let btn_w = (total_w - gap) * 0.5;
+        let start_x = p.x + 14.0;
+        let start_y = p.y + 132.0;
+        for (i, &kind) in tools.iter().enumerate() {
+            let row = i / cols;
+            let col = i % cols;
+            let bx = start_x + col as f32 * (btn_w + gap);
+            let by = start_y + row as f32 * (btn_h + gap);
+            let label = tool_chip_label(kind, snap);
+            draw_tool_pill(comp, snap, RectF::new(bx, by, btn_w, btn_h), kind, &label, glass, hits);
+        }
+    } else {
+        // Horizontal centered pill row with snug widths matching v2 WrapPanel look
+        let items: Vec<(IdleToolKind, String, f32)> = tools
+            .iter()
+            .map(|&kind| {
+                let lbl = tool_chip_label(kind, snap);
+                let w = (estimate_text_width(&lbl, 7.2, 13.0) + 42.0).clamp(76.0, 118.0);
+                (kind, lbl, w)
+            })
+            .collect();
+        let total_w: f32 =
+            items.iter().map(|(_, _, w)| *w).sum::<f32>() + gap * (items.len().saturating_sub(1) as f32);
+        let mut x = p.x + (p.w - total_w) * 0.5;
+        let y = p.y + 134.0;
+        for (kind, lbl, w) in items {
+            draw_tool_pill(comp, snap, RectF::new(x, y, w, btn_h), kind, &lbl, glass, hits);
+            x += w + gap;
+        }
+    }
+}
 
-    for (i, &kind) in tools.iter().enumerate() {
-        let row = i / cols;
-        let col = i % cols;
-        let bx = start_x + col as f32 * (btn_w + gap);
-        let by = start_y + row as f32 * (btn_h + gap);
-        let label = match kind {
-            IdleToolKind::Shelf if !snap.shelf_items.is_empty() => format!("暂存 {}", snap.shelf_items.len()),
-            IdleToolKind::Clipboard if !snap.clipboard_entries.is_empty() => format!("剪贴板 {}", snap.clipboard_entries.len()),
-            _ => kind.label().to_string(),
-        };
-        draw_button(
-            comp,
-            snap,
-            RectF::new(bx, by, btn_w, btn_h),
-            16.0,
-            &label,
-            false,
-            glass,
-            UiAction::OpenTool(kind),
-            hits,
-        );
+fn tool_chip_label(kind: IdleToolKind, snap: &RenderSnapshot<'_>) -> String {
+    match kind {
+        IdleToolKind::Shelf if !snap.shelf_items.is_empty() => format!("暂存 {}", snap.shelf_items.len()),
+        IdleToolKind::Clipboard if !snap.clipboard_entries.is_empty() => {
+            format!("剪贴板 {}", snap.clipboard_entries.len())
+        }
+        _ => kind.label().to_string(),
+    }
+}
+
+fn draw_tool_pill(
+    comp: &Compositor,
+    snap: &RenderSnapshot<'_>,
+    rect: RectF,
+    kind: IdleToolKind,
+    label: &str,
+    glass: bool,
+    hits: &mut Vec<HitRegion>,
+) {
+    let hovered = snap.hover_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
+    let pressed = snap.pressed_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
+    let draw_rect = if pressed { rect.inset(0.8) } else { rect };
+    let radius = draw_rect.h * 0.5;
+    draw_button_shell(comp, draw_rect, radius, false, hovered, pressed, glass);
+
+    // Draw crisp small vector icon + text centered inside the pill
+    let icon_cx = draw_rect.x + 18.0;
+    let icon_cy = draw_rect.y + draw_rect.h * 0.5;
+    draw_tool_icon(comp, kind, icon_cx, icon_cy);
+
+    let text_rect = RectF::new(draw_rect.x + 28.0, draw_rect.y, draw_rect.w - 34.0, draw_rect.h);
+    draw_text(comp, label, text_rect, &comp.formats.body_center, (248, 251, 255, 250));
+    hits.push(HitRegion {
+        rect,
+        action: UiAction::OpenTool(kind),
+    });
+}
+
+fn draw_tool_icon(comp: &Compositor, kind: IdleToolKind, cx: f32, cy: f32) {
+    let d2d = &comp.d2d_ctx;
+    comp.set_rgba8(236, 244, 255, 232);
+    unsafe {
+        match kind {
+            IdleToolKind::Stopwatch => {
+                d2d.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: cx, y: cy + 0.8 },
+                        radiusX: 5.0,
+                        radiusY: 5.0,
+                    },
+                    &comp.brush,
+                    1.3,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx, y: cy + 0.8 },
+                    D2D_POINT_2F { x: cx, y: cy - 2.2 },
+                    &comp.brush,
+                    1.3,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx, y: cy + 0.8 },
+                    D2D_POINT_2F { x: cx + 2.4, y: cy + 1.8 },
+                    &comp.brush,
+                    1.3,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 2.0, y: cy - 5.6 },
+                    D2D_POINT_2F { x: cx + 2.0, y: cy - 5.6 },
+                    &comp.brush,
+                    1.3,
+                    None,
+                );
+            }
+            IdleToolKind::Focus => {
+                d2d.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: cx, y: cy },
+                        radiusX: 5.2,
+                        radiusY: 5.2,
+                    },
+                    &comp.brush,
+                    1.3,
+                    None,
+                );
+                d2d.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F { x: cx, y: cy },
+                        radiusX: 2.0,
+                        radiusY: 2.0,
+                    },
+                    &comp.brush,
+                );
+            }
+            IdleToolKind::Shelf => {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 5.5,
+                        top: cy - 3.8,
+                        right: cx + 5.5,
+                        bottom: cy + 4.4,
+                    },
+                    radiusX: 1.8,
+                    radiusY: 1.8,
+                };
+                d2d.DrawRoundedRectangle(&rr, &comp.brush, 1.3, None);
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 5.5, y: cy - 1.2 },
+                    D2D_POINT_2F { x: cx + 5.5, y: cy - 1.2 },
+                    &comp.brush,
+                    1.1,
+                    None,
+                );
+            }
+            IdleToolKind::Clipboard => {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 4.4,
+                        top: cy - 4.6,
+                        right: cx + 4.4,
+                        bottom: cy + 5.2,
+                    },
+                    radiusX: 1.6,
+                    radiusY: 1.6,
+                };
+                d2d.DrawRoundedRectangle(&rr, &comp.brush, 1.3, None);
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 2.2, y: cy - 4.8 },
+                    D2D_POINT_2F { x: cx + 2.2, y: cy - 4.8 },
+                    &comp.brush,
+                    1.8,
+                    None,
+                );
+                d2d.DrawLine(
+                    D2D_POINT_2F { x: cx - 2.0, y: cy + 0.2 },
+                    D2D_POINT_2F { x: cx + 2.0, y: cy + 0.2 },
+                    &comp.brush,
+                    1.1,
+                    None,
+                );
+            }
+        }
     }
 }
 
@@ -447,17 +706,16 @@ fn draw_expanded_media(
 
     let (art_rect, meta_x, meta_y, meta_w, ctrl_y) = if vertical {
         let art_s = 108.0;
-        let ar = RectF::new(p.x + (p.w - art_s) * 0.5, p.y + 20.0, art_s, art_s);
-        (ar, p.x + 16.0, p.y + 140.0, p.w - 32.0, p.bottom() - 68.0)
+        let ar = RectF::new(p.x + (p.w - art_s) * 0.5, p.y + 22.0, art_s, art_s);
+        (ar, p.x + 16.0, p.y + 144.0, p.w - 32.0, p.bottom() - 70.0)
     } else {
         let art_s = 92.0;
-        let ar = RectF::new(p.x + 18.0, p.y + 16.0, art_s, art_s);
-        (ar, p.x + 124.0, p.y + 18.0, p.w - 142.0, p.bottom() - 62.0)
+        let ar = RectF::new(p.x + 20.0, p.y + 18.0, art_s, art_s);
+        (ar, p.x + 126.0, p.y + 20.0, p.w - 146.0, p.bottom() - 62.0)
     };
 
-    draw_album_art(comp, snap.art_bitmap, art_rect, 20.0);
+    draw_album_art(comp, snap.art_bitmap, art_rect, 22.0);
 
-    // Multi-session switcher arrows
     if snap.media.session_count > 1 {
         let prev_s = RectF::new(art_rect.x + 4.0, art_rect.y + art_rect.h * 0.5 - 14.0, 26.0, 28.0);
         let next_s = RectF::new(art_rect.right() - 30.0, art_rect.y + art_rect.h * 0.5 - 14.0, 26.0, 28.0);
@@ -465,13 +723,11 @@ fn draw_expanded_media(
         draw_button(comp, snap, next_s, 13.0, "›", false, true, UiAction::MediaNextSession, hits);
     }
 
-    // Title & Artist
     let title_fmt = if vertical { &comp.formats.title_center } else { &comp.formats.title };
     let artist_fmt = if vertical { &comp.formats.body_center } else { &comp.formats.body };
-    draw_text(comp, &snap.media.title, RectF::new(meta_x, meta_y, meta_w, 24.0), title_fmt, (248, 251, 255, 255));
-    draw_text(comp, &snap.media.artist, RectF::new(meta_x, meta_y + 26.0, meta_w, 20.0), artist_fmt, (198, 210, 224, 232));
+    draw_text(comp, &snap.media.title, RectF::new(meta_x, meta_y, meta_w, 24.0), title_fmt, (252, 253, 255, 255));
+    draw_text(comp, &snap.media.artist, RectF::new(meta_x, meta_y + 26.0, meta_w, 20.0), artist_fmt, (206, 218, 232, 232));
 
-    // Interactive 26px touch seek bar
     if snap.media.duration_secs > 0.5 {
         let bar_y = meta_y + 56.0;
         let track_rect = RectF::new(meta_x + 38.0, bar_y, (meta_w - 76.0).max(40.0), 26.0);
@@ -484,8 +740,8 @@ fn draw_expanded_media(
         let elapsed_str = format_media_time(cur_secs);
         let total_str = format_media_time(snap.media.duration_secs);
 
-        draw_text(comp, &elapsed_str, RectF::new(meta_x, bar_y, 34.0, 26.0), &comp.formats.micro, (196, 208, 222, 220));
-        draw_text(comp, &total_str, RectF::new(track_rect.right() + 4.0, bar_y, 34.0, 26.0), &comp.formats.micro, (176, 188, 204, 200));
+        draw_text(comp, &elapsed_str, RectF::new(meta_x, bar_y, 34.0, 26.0), &comp.formats.micro, (204, 214, 228, 222));
+        draw_text(comp, &total_str, RectF::new(track_rect.right() + 4.0, bar_y, 34.0, 26.0), &comp.formats.micro, (184, 196, 210, 205));
 
         let line_h = if snap.seeking_ratio.is_some() { 6.0 } else { 4.5 };
         let line_y = bar_y + (26.0 - line_h) * 0.5;
@@ -522,7 +778,6 @@ fn draw_expanded_media(
         });
     }
 
-    // Playback buttons
     let cx = p.x + p.w * 0.5;
     let prev_r = RectF::new(cx - 88.0, ctrl_y + 3.0, 42.0, 42.0);
     let play_r = RectF::new(cx - 24.0, ctrl_y, 48.0, 48.0);
@@ -550,8 +805,8 @@ fn draw_expanded_timer(
         "秒表"
     };
 
-    draw_text(comp, &time_str, RectF::new(p.x + 12.0, p.y + 14.0, p.w - 24.0, 48.0), &comp.formats.clock_big, (250, 252, 255, 255));
-    draw_text(comp, caption, RectF::new(p.x + 12.0, p.y + 62.0, p.w - 24.0, 20.0), &comp.formats.small, (206, 216, 228, 230));
+    draw_text(comp, &time_str, RectF::new(p.x + 12.0, p.y + 14.0, p.w - 24.0, 48.0), &comp.formats.clock_big, (252, 254, 255, 255));
+    draw_text(comp, caption, RectF::new(p.x + 12.0, p.y + 62.0, p.w - 24.0, 20.0), &comp.formats.small_center, (206, 218, 232, 232));
 
     let cx = p.x + p.w * 0.5;
     let row_y = p.y + 90.0;
@@ -575,10 +830,10 @@ fn draw_volume_notice(comp: &Compositor, snap: &RenderSnapshot<'_>) {
     let p = snap.pill;
     let label = if snap.volume.muted { "已静音" } else { "音量" };
     let pct_str = format!("{}%", snap.volume.percent);
-    draw_text(comp, label, RectF::new(p.x + 20.0, p.y + 14.0, 90.0, 22.0), &comp.formats.title, (246, 250, 255, 250));
-    draw_text(comp, &pct_str, RectF::new(p.right() - 72.0, p.y + 14.0, 52.0, 22.0), &comp.formats.title_center, (246, 250, 255, 250));
+    draw_text(comp, label, RectF::new(p.x + 24.0, p.y + 15.0, 90.0, 22.0), &comp.formats.title, (250, 252, 255, 250));
+    draw_text(comp, &pct_str, RectF::new(p.right() - 76.0, p.y + 15.0, 52.0, 22.0), &comp.formats.title_center, (250, 252, 255, 250));
 
-    let bar = RectF::new(p.x + 20.0, p.y + 46.0, p.w - 40.0, 8.0);
+    let bar = RectF::new(p.x + 24.0, p.y + 48.0, p.w - 48.0, 8.0);
     comp.set_rgba8(255, 255, 255, 50);
     unsafe {
         comp.d2d_ctx.FillRoundedRectangle(
@@ -608,10 +863,10 @@ fn draw_battery_notice(comp: &Compositor, snap: &RenderSnapshot<'_>) {
         Some(b) => (b.title.as_str(), b.detail.as_str(), b.percent, b.charging),
         None => ("电池", "--%", 100, false),
     };
-    draw_text(comp, title, RectF::new(p.x + 20.0, p.y + 14.0, 140.0, 22.0), &comp.formats.title, (246, 250, 255, 250));
-    draw_text(comp, detail, RectF::new(p.right() - 74.0, p.y + 14.0, 54.0, 22.0), &comp.formats.title_center, (246, 250, 255, 250));
+    draw_text(comp, title, RectF::new(p.x + 24.0, p.y + 15.0, 140.0, 22.0), &comp.formats.title, (250, 252, 255, 250));
+    draw_text(comp, detail, RectF::new(p.right() - 76.0, p.y + 15.0, 54.0, 22.0), &comp.formats.title_center, (250, 252, 255, 250));
 
-    let bar = RectF::new(p.x + 20.0, p.y + 46.0, p.w - 40.0, 8.0);
+    let bar = RectF::new(p.x + 24.0, p.y + 48.0, p.w - 48.0, 8.0);
     comp.set_rgba8(255, 255, 255, 50);
     unsafe {
         comp.d2d_ctx.FillRoundedRectangle(
@@ -641,42 +896,42 @@ fn draw_battery_notice(comp: &Compositor, snap: &RenderSnapshot<'_>) {
 
 fn draw_toast_notice(comp: &Compositor, snap: &RenderSnapshot<'_>) {
     let p = snap.pill;
-    fill_circle(comp, p.x + 22.0, p.y + 26.0, 4.5, (56, 189, 248, 245));
-    draw_text(comp, snap.toast_title, RectF::new(p.x + 34.0, p.y + 14.0, p.w - 50.0, 24.0), &comp.formats.title, (248, 251, 255, 255));
-    draw_text(comp, snap.toast_body, RectF::new(p.x + 20.0, p.y + 44.0, p.w - 40.0, p.h - 56.0), &comp.formats.body_wrap, (212, 222, 234, 235));
+    fill_circle(comp, p.x + 24.0, p.y + 28.0, 4.5, (56, 189, 248, 245));
+    draw_text(comp, snap.toast_title, RectF::new(p.x + 36.0, p.y + 16.0, p.w - 56.0, 24.0), &comp.formats.title, (250, 253, 255, 255));
+    draw_text(comp, snap.toast_body, RectF::new(p.x + 22.0, p.y + 46.0, p.w - 44.0, p.h - 58.0), &comp.formats.body_wrap, (218, 228, 240, 238));
 }
 
 fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
     let p = snap.pill;
-    fill_circle(comp, p.x + 22.0, p.y + 27.0, 4.0, (99, 210, 255, 245));
+    fill_circle(comp, p.x + 24.0, p.y + 28.0, 4.0, (99, 210, 255, 245));
     let title = if snap.shelf_items.is_empty() {
         "文件暂存".to_string()
     } else {
         format!("文件暂存 · {} 项", snap.shelf_items.len())
     };
-    draw_text(comp, &title, RectF::new(p.x + 32.0, p.y + 14.0, 180.0, 26.0), &comp.formats.title, (248, 251, 255, 255));
+    draw_text(comp, &title, RectF::new(p.x + 34.0, p.y + 15.0, 180.0, 26.0), &comp.formats.title, (250, 253, 255, 255));
 
-    let mut rx = p.right() - 14.0;
-    let close_r = RectF::new(rx - 52.0, p.y + 12.0, 52.0, 30.0);
-    draw_button(comp, snap, close_r, 12.0, "关闭", false, glass, UiAction::ShelfClose, hits);
+    let mut rx = p.right() - 16.0;
+    let close_r = RectF::new(rx - 52.0, p.y + 13.0, 52.0, 30.0);
+    draw_button(comp, snap, close_r, 15.0, "关闭", false, glass, UiAction::ShelfClose, hits);
     rx -= 58.0;
     if !snap.shelf_items.is_empty() {
-        let clear_r = RectF::new(rx - 52.0, p.y + 12.0, 52.0, 30.0);
-        draw_button(comp, snap, clear_r, 12.0, "清空", false, glass, UiAction::ShelfClear, hits);
+        let clear_r = RectF::new(rx - 52.0, p.y + 13.0, 52.0, 30.0);
+        draw_button(comp, snap, clear_r, 15.0, "清空", false, glass, UiAction::ShelfClear, hits);
         rx -= 58.0;
-        let copy_r = RectF::new(rx - 72.0, p.y + 12.0, 72.0, 30.0);
-        draw_button(comp, snap, copy_r, 12.0, "复制全部", true, glass, UiAction::ShelfCopyAll, hits);
+        let copy_r = RectF::new(rx - 74.0, p.y + 13.0, 74.0, 30.0);
+        draw_button(comp, snap, copy_r, 15.0, "复制全部", true, glass, UiAction::ShelfCopyAll, hits);
     }
 
-    let body = RectF::new(p.x + 14.0, p.y + 50.0, p.w - 28.0, p.h - 62.0);
+    let body = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, p.h - 66.0);
     if snap.shelf_items.is_empty() {
-        fill_pill(comp, body, 14.0, glass, snap.file_drag_hover);
+        fill_pill(comp, body, 18.0, glass, snap.file_drag_hover);
         let msg = if snap.file_drag_hover {
             "松手即可放入灵动岛暂存"
         } else {
             "将任意文件或文件夹拖到这里暂存\n之后可随时一键复制到剪贴板"
         };
-        draw_text(comp, msg, body.inset(12.0), &comp.formats.body_center, (220, 232, 244, 235));
+        draw_text(comp, msg, body.inset(12.0), &comp.formats.body_center, (224, 234, 246, 235));
         return;
     }
 
@@ -688,34 +943,34 @@ fn draw_shelf(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &
             continue;
         }
         let row = RectF::new(body.x, y, body.w, row_h);
-        fill_pill(comp, row, 12.0, glass, false);
-        draw_text(comp, &item.name, RectF::new(row.x + 12.0, row.y + 4.0, row.w - 110.0, 20.0), &comp.formats.body, (246, 250, 255, 250));
+        fill_pill(comp, row, 14.0, glass, false);
+        draw_text(comp, &item.name, RectF::new(row.x + 14.0, row.y + 4.0, row.w - 114.0, 20.0), &comp.formats.body, (248, 251, 255, 250));
         let sub = ShelfStore::format_size(item.size_bytes, item.is_dir);
-        draw_text(comp, &sub, RectF::new(row.x + 12.0, row.y + 23.0, row.w - 110.0, 16.0), &comp.formats.micro, (180, 194, 210, 215));
-        draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 10.0, "复制", false, glass, UiAction::ShelfCopyOne(item.full_path.clone()), hits);
+        draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 114.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
+        draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 15.0, "复制", false, glass, UiAction::ShelfCopyOne(item.full_path.clone()), hits);
         draw_button(comp, snap, RectF::new(row.right() - 36.0, row.y + 7.0, 30.0, 30.0), 15.0, "×", false, glass, UiAction::ShelfRemove(item.full_path.clone()), hits);
     }
 }
 
 fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
     let p = snap.pill;
-    fill_circle(comp, p.x + 22.0, p.y + 27.0, 4.0, (167, 139, 250, 245));
+    fill_circle(comp, p.x + 24.0, p.y + 28.0, 4.0, (167, 139, 250, 245));
     let title = if snap.clipboard_entries.is_empty() {
         "剪贴板历史".to_string()
     } else {
         format!("剪贴板历史 · {} 条", snap.clipboard_entries.len())
     };
-    draw_text(comp, &title, RectF::new(p.x + 32.0, p.y + 14.0, 190.0, 26.0), &comp.formats.title, (248, 251, 255, 255));
+    draw_text(comp, &title, RectF::new(p.x + 34.0, p.y + 15.0, 190.0, 26.0), &comp.formats.title, (250, 253, 255, 255));
 
-    draw_button(comp, snap, RectF::new(p.right() - 66.0, p.y + 12.0, 52.0, 30.0), 12.0, "关闭", false, glass, UiAction::ClipboardClose, hits);
+    draw_button(comp, snap, RectF::new(p.right() - 68.0, p.y + 13.0, 52.0, 30.0), 15.0, "关闭", false, glass, UiAction::ClipboardClose, hits);
     if !snap.clipboard_entries.is_empty() {
-        draw_button(comp, snap, RectF::new(p.right() - 124.0, p.y + 12.0, 52.0, 30.0), 12.0, "清空", false, glass, UiAction::ClipboardClear, hits);
+        draw_button(comp, snap, RectF::new(p.right() - 126.0, p.y + 13.0, 52.0, 30.0), 15.0, "清空", false, glass, UiAction::ClipboardClear, hits);
     }
 
-    let body = RectF::new(p.x + 14.0, p.y + 50.0, p.w - 28.0, p.h - 62.0);
+    let body = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, p.h - 66.0);
     if snap.clipboard_entries.is_empty() {
-        fill_pill(comp, body, 14.0, glass, false);
-        draw_text(comp, "暂无剪贴板记录\nCtrl+C 复制文字后会纯内存暂存在这里（绝不写日志）", body.inset(12.0), &comp.formats.body_center, (216, 228, 240, 230));
+        fill_pill(comp, body, 18.0, glass, false);
+        draw_text(comp, "暂无剪贴板记录\nCtrl+C 复制文字后会纯内存暂存在这里（绝不写日志）", body.inset(12.0), &comp.formats.body_center, (220, 232, 244, 230));
         return;
     }
 
@@ -727,11 +982,11 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
             continue;
         }
         let row = RectF::new(body.x, y, body.w, row_h);
-        fill_pill(comp, row, 12.0, glass, false);
-        draw_text(comp, &entry.preview, RectF::new(row.x + 12.0, row.y + 4.0, row.w - 110.0, 20.0), &comp.formats.body, (246, 250, 255, 250));
+        fill_pill(comp, row, 14.0, glass, false);
+        draw_text(comp, &entry.preview, RectF::new(row.x + 14.0, row.y + 4.0, row.w - 114.0, 20.0), &comp.formats.body, (248, 251, 255, 250));
         let sub = format!("{} · {} 字", entry.time_label, entry.char_count);
-        draw_text(comp, &sub, RectF::new(row.x + 12.0, row.y + 23.0, row.w - 110.0, 16.0), &comp.formats.micro, (180, 194, 210, 215));
-        draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 10.0, "复制", false, glass, UiAction::ClipboardCopy(entry.id), hits);
+        draw_text(comp, &sub, RectF::new(row.x + 14.0, row.y + 23.0, row.w - 114.0, 16.0), &comp.formats.micro, (186, 200, 216, 215));
+        draw_button(comp, snap, RectF::new(row.right() - 88.0, row.y + 7.0, 48.0, 30.0), 15.0, "复制", false, glass, UiAction::ClipboardCopy(entry.id), hits);
         draw_button(comp, snap, RectF::new(row.right() - 36.0, row.y + 7.0, 30.0, 30.0), 15.0, "×", false, glass, UiAction::ClipboardRemove(entry.id), hits);
     }
 }
@@ -739,15 +994,15 @@ fn draw_clipboard(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hit
 fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hits: &mut Vec<HitRegion>) {
     let p = snap.pill;
 
-    // Header: Title + `完全关闭` + `×`
-    fill_circle(comp, p.x + 22.0, p.y + 27.0, 4.0, (52, 211, 153, 245));
-    draw_text(comp, "菜单设置", RectF::new(p.x + 32.0, p.y + 14.0, 140.0, 26.0), &comp.formats.title, (250, 252, 255, 255));
-    draw_danger_button(comp, snap, RectF::new(p.right() - 128.0, p.y + 11.0, 74.0, 32.0), "完全关闭", UiAction::ExitApp, hits);
-    draw_button(comp, snap, RectF::new(p.right() - 46.0, p.y + 11.0, 32.0, 32.0), 16.0, "×", false, glass, UiAction::CloseMenu, hits);
+    // Header: Title + `完全关闭` + circular `×`
+    fill_circle(comp, p.x + 24.0, p.y + 29.0, 4.0, (52, 211, 153, 245));
+    draw_text(comp, "菜单设置", RectF::new(p.x + 35.0, p.y + 16.0, 140.0, 26.0), &comp.formats.title, (252, 254, 255, 255));
+    draw_danger_button(comp, snap, RectF::new(p.right() - 134.0, p.y + 13.0, 76.0, 32.0), "完全关闭", UiAction::ExitApp, hits);
+    draw_button(comp, snap, RectF::new(p.right() - 50.0, p.y + 13.0, 32.0, 32.0), 16.0, "×", false, glass, UiAction::CloseMenu, hits);
 
-    // 4-tab bar
-    let tab_bar = RectF::new(p.x + 14.0, p.y + 50.0, p.w - 28.0, 36.0);
-    fill_pill(comp, tab_bar, 12.0, glass, false);
+    // Full-pill 4-tab segmented control
+    let tab_bar = RectF::new(p.x + 16.0, p.y + 52.0, p.w - 32.0, 36.0);
+    fill_pill(comp, tab_bar, 18.0, glass, false);
     let tabs = [
         (MenuTab::Appearance, "外观"),
         (MenuTab::Tools, "工具"),
@@ -757,10 +1012,10 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
     let tw = (tab_bar.w - 10.0) / 4.0;
     for (i, (tab, label)) in tabs.iter().enumerate() {
         let r = RectF::new(tab_bar.x + 3.0 + i as f32 * (tw + 1.3), tab_bar.y + 3.0, tw, 30.0);
-        draw_button(comp, snap, r, 9.5, label, snap.menu_tab == *tab, glass, UiAction::SwitchTab(*tab), hits);
+        draw_button(comp, snap, r, 15.0, label, snap.menu_tab == *tab, glass, UiAction::SwitchTab(*tab), hits);
     }
 
-    let body = RectF::new(p.x + 14.0, p.y + 94.0, p.w - 28.0, p.h - 106.0);
+    let body = RectF::new(p.x + 16.0, p.y + 96.0, p.w - 32.0, p.h - 110.0);
     let mut y = body.y - snap.scroll_offset;
 
     match snap.menu_tab {
@@ -816,7 +1071,7 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                     "提示：播放或计时展开时，双击空白区可与原主界面互切。",
                     RectF::new(body.x + 2.0, y + 2.0, body.w - 4.0, 20.0),
                     &comp.formats.micro,
-                    (190, 204, 220, 210),
+                    (194, 208, 224, 212),
                 );
             }
         }
@@ -827,9 +1082,9 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                     "展开待机卡快捷工具（开关显隐 · 上下调位）",
                     RectF::new(body.x + 2.0, y, body.w - 86.0, 26.0),
                     &comp.formats.small,
-                    (206, 218, 232, 230),
+                    (212, 222, 236, 232),
                 );
-                draw_button(comp, snap, RectF::new(body.right() - 78.0, y, 78.0, 26.0), 10.0, "恢复默认", false, glass, UiAction::ResetTools, hits);
+                draw_button(comp, snap, RectF::new(body.right() - 78.0, y, 78.0, 26.0), 13.0, "恢复默认", false, glass, UiAction::ResetTools, hits);
             }
             y += 32.0;
 
@@ -837,13 +1092,13 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
             for (i, slot) in slots.iter().enumerate() {
                 let row = RectF::new(body.x, y, body.w, 40.0);
                 if row.bottom() >= body.y && row.y <= body.bottom() {
-                    fill_pill(comp, row, 11.0, glass, false);
+                    fill_pill(comp, row, 15.0, glass, false);
                     let vis_lbl = if slot.visible { "● 显示" } else { "○ 隐藏" };
                     draw_button(
                         comp,
                         snap,
-                        RectF::new(row.x + 6.0, row.y + 5.0, 66.0, 30.0),
-                        10.0,
+                        RectF::new(row.x + 6.0, row.y + 5.0, 68.0, 30.0),
+                        15.0,
                         vis_lbl,
                         slot.visible,
                         glass,
@@ -854,16 +1109,16 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                     draw_text(
                         comp,
                         &name,
-                        RectF::new(row.x + 80.0, row.y, row.w - 204.0, row.h),
+                        RectF::new(row.x + 84.0, row.y, row.w - 208.0, row.h),
                         &comp.formats.body,
-                        if slot.visible { (248, 251, 255, 255) } else { (170, 184, 200, 195) },
+                        if slot.visible { (250, 252, 255, 255) } else { (172, 186, 202, 195) },
                     );
-                    draw_button(comp, snap, RectF::new(row.right() - 120.0, row.y + 5.0, 46.0, 30.0), 10.0, "打开", false, glass, UiAction::OpenTool(slot.kind), hits);
+                    draw_button(comp, snap, RectF::new(row.right() - 122.0, row.y + 5.0, 48.0, 30.0), 15.0, "打开", false, glass, UiAction::OpenTool(slot.kind), hits);
                     if i > 0 {
-                        draw_button(comp, snap, RectF::new(row.right() - 68.0, row.y + 5.0, 30.0, 30.0), 10.0, "↑", false, glass, UiAction::MoveTool(slot.kind, -1), hits);
+                        draw_button(comp, snap, RectF::new(row.right() - 68.0, row.y + 5.0, 30.0, 30.0), 15.0, "↑", false, glass, UiAction::MoveTool(slot.kind, -1), hits);
                     }
                     if i + 1 < slots.len() {
-                        draw_button(comp, snap, RectF::new(row.right() - 34.0, row.y + 5.0, 30.0, 30.0), 10.0, "↓", false, glass, UiAction::MoveTool(slot.kind, 1), hits);
+                        draw_button(comp, snap, RectF::new(row.right() - 34.0, row.y + 5.0, 30.0, 30.0), 15.0, "↓", false, glass, UiAction::MoveTool(slot.kind, 1), hits);
                     }
                 }
                 y += 46.0;
@@ -879,7 +1134,7 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
             y = draw_section_label(comp, "已加入隐身名单（点击移除）", body, y);
             if snap.settings.hide_processes.is_empty() {
                 if y + 20.0 >= body.y && y <= body.bottom() {
-                    draw_text(comp, "尚未添加隐身应用", RectF::new(body.x + 4.0, y, body.w, 22.0), &comp.formats.micro, (175, 190, 206, 205));
+                    draw_text(comp, "尚未添加隐身应用", RectF::new(body.x + 4.0, y, body.w, 22.0), &comp.formats.micro, (182, 196, 212, 208));
                 }
                 y += 28.0;
             } else {
@@ -910,8 +1165,8 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
         MenuTab::Power => {
             let tier_name = match snap.power_budget.tier {
                 EffectivePowerTier::Eco => "极省电 Eco (≤30fps · 静置0Hz休眠)",
-                EffectivePowerTier::Balanced => "均衡核显 (60fps · 12Hz脏检查)",
-                EffectivePowerTier::Quality => "独显高画质 (90fps · 30Hz零回读)",
+                EffectivePowerTier::Balanced => "均衡核显 (60fps · 脏矩形零冗余)",
+                EffectivePowerTier::Quality => "独显高画质 (90fps · 零回读玻璃)",
             };
             let gpu_name = if snap.power_env.software_adapter {
                 "软件渲染"
@@ -928,13 +1183,13 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
                 "交流电源"
             };
 
-            let card = RectF::new(body.x, y, body.w, 62.0);
-            fill_pill(comp, card, 12.0, glass, false);
+            let card = RectF::new(body.x, y, body.w, 64.0);
+            fill_pill(comp, card, 16.0, glass, false);
             let line1 = format!("当前档位：{tier_name}");
             let line2 = format!("硬件：{gpu_name} · {pwr_name} · 进程内存：{:.1} MB", snap.working_set_mb);
-            draw_text(comp, &line1, RectF::new(card.x + 12.0, card.y + 8.0, card.w - 24.0, 22.0), &comp.formats.body, (168, 240, 214, 250));
-            draw_text(comp, &line2, RectF::new(card.x + 12.0, card.y + 32.0, card.w - 24.0, 20.0), &comp.formats.small, (216, 228, 240, 230));
-            y += 72.0;
+            draw_text(comp, &line1, RectF::new(card.x + 14.0, card.y + 9.0, card.w - 28.0, 22.0), &comp.formats.body, (168, 240, 214, 250));
+            draw_text(comp, &line2, RectF::new(card.x + 14.0, card.y + 34.0, card.w - 28.0, 20.0), &comp.formats.small, (220, 232, 244, 232));
+            y += 74.0;
 
             y = draw_section_label(comp, "性能与功耗策略", body, y);
             let prof = snap.settings.performance();
@@ -948,10 +1203,10 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
             if y < body.bottom() {
                 draw_text(
                     comp,
-                    "Rust 原生 DirectComposition 架构：静置态进入操作系统深度休眠（0 轮询），系统监控仅在可见时懒采样，切电池或开启系统省电模式自动降功耗。",
+                    "Rust 原生 DirectComposition 架构：静置态进入操作系统深度休眠（0.00% CPU），系统监控仅在可见时懒采样，电池或省电模式自动降功耗。",
                     RectF::new(body.x + 2.0, y + 4.0, body.w - 4.0, 54.0),
                     &comp.formats.body_wrap,
-                    (194, 208, 224, 220),
+                    (198, 212, 228, 224),
                 );
             }
         }
@@ -960,7 +1215,7 @@ fn draw_quick_menu(comp: &Compositor, snap: &RenderSnapshot<'_>, glass: bool, hi
 
 fn draw_section_label(comp: &Compositor, text: &str, body: RectF, y: f32) -> f32 {
     if y + 20.0 >= body.y && y <= body.bottom() {
-        draw_text(comp, text, RectF::new(body.x + 2.0, y, body.w - 4.0, 20.0), &comp.formats.small, (198, 212, 226, 232));
+        draw_text(comp, text, RectF::new(body.x + 2.0, y, body.w - 4.0, 20.0), &comp.formats.small, (204, 216, 232, 235));
     }
     y + 24.0
 }
@@ -978,19 +1233,89 @@ fn draw_chip_row(
     let h = 32.0;
     let gap = 6.0;
     for (label, active, action) in items {
-        let char_w: f32 = label.chars().map(|c| if c.is_ascii() { 7.5 } else { 13.0 }).sum();
-        let w = (char_w + 24.0).clamp(52.0, body.w);
+        let w = (estimate_text_width(label, 7.2, 13.0) + 24.0).clamp(52.0, body.w);
         if x > body.x && x + w > body.right() + 0.5 {
             x = body.x;
             y += h + gap;
         }
         let r = RectF::new(x, y, w, h);
         if r.bottom() >= body.y && r.y <= body.bottom() {
-            draw_button(comp, snap, r, 11.0, label, *active, glass, action.clone(), hits);
+            draw_button(comp, snap, r, 16.0, label, *active, glass, action.clone(), hits);
         }
         x += w + gap;
     }
     y + h + 10.0
+}
+
+fn draw_button_shell(
+    comp: &Compositor,
+    draw_rect: RectF,
+    radius: f32,
+    active: bool,
+    hovered: bool,
+    pressed: bool,
+    glass: bool,
+) -> (u8, u8, u8, u8) {
+    let (fill, text_col) = if glass {
+        if active {
+            (
+                if pressed { (42, 118, 96, 232) } else if hovered { (58, 152, 124, 224) } else { (48, 132, 108, 206) },
+                (252, 254, 255, 255),
+            )
+        } else {
+            (
+                if pressed { (26, 40, 58, 198) } else if hovered { (18, 28, 42, 158) } else { (10, 16, 26, 112) },
+                (248, 251, 255, 250),
+            )
+        }
+    } else if active {
+        (
+            if pressed { (215, 224, 234, 255) } else { (245, 248, 252, 255) },
+            (12, 16, 22, 255),
+        )
+    } else {
+        (
+            if pressed { (56, 62, 74, 240) } else if hovered { (42, 46, 54, 235) } else { (28, 30, 36, 225) },
+            (246, 249, 253, 250),
+        )
+    };
+
+    let rr = D2D1_ROUNDED_RECT {
+        rect: to_d2d(draw_rect),
+        radiusX: radius,
+        radiusY: radius,
+    };
+    comp.set_rgba8(fill.0, fill.1, fill.2, fill.3);
+    unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
+
+    if glass {
+        // Subtle Apple glass top-left specular border on chips & buttons
+        let stops = if active {
+            [
+                (0.0, (214, 252, 236, 210)),
+                (0.5, (148, 232, 204, 130)),
+                (1.0, (190, 246, 224, 175)),
+            ]
+        } else {
+            [
+                (0.0, (255, 255, 255, 162)),
+                (0.5, (226, 242, 255, 68)),
+                (1.0, (244, 251, 255, 128)),
+            ]
+        };
+        if let Ok(rim) = comp.create_linear_gradient(
+            (draw_rect.x, draw_rect.y),
+            (draw_rect.right(), draw_rect.bottom()),
+            &stops,
+        ) {
+            unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &rim, 1.0, None) };
+        }
+    } else if !active {
+        comp.set_rgba8(255, 255, 255, 30);
+        unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
+    }
+
+    text_col
 }
 
 fn draw_button(
@@ -1006,47 +1331,8 @@ fn draw_button(
 ) {
     let hovered = snap.hover_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
     let pressed = snap.pressed_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
-    let draw_rect = if pressed { rect.inset(1.0) } else { rect };
-
-    let (fill, stroke, text_col) = if glass {
-        if active {
-            (
-                if pressed { (42, 118, 96, 232) } else if hovered { (58, 152, 124, 226) } else { (48, 132, 108, 210) },
-                (168, 240, 214, 190),
-                (250, 253, 255, 255),
-            )
-        } else {
-            (
-                if pressed { (28, 42, 60, 200) } else if hovered { (20, 30, 44, 165) } else { (12, 18, 28, 126) },
-                (244, 251, 255, 118),
-                (245, 249, 253, 250),
-            )
-        }
-    } else if active {
-        (
-            if pressed { (215, 224, 234, 255) } else { (242, 246, 250, 255) },
-            (255, 255, 255, 0),
-            (16, 20, 26, 255),
-        )
-    } else {
-        (
-            if pressed { (62, 72, 86, 235) } else if hovered { (48, 56, 68, 235) } else { (32, 38, 48, 228) },
-            (255, 255, 255, 28),
-            (242, 246, 252, 248),
-        )
-    };
-
-    let rr = D2D1_ROUNDED_RECT {
-        rect: to_d2d(draw_rect),
-        radiusX: radius,
-        radiusY: radius,
-    };
-    comp.set_rgba8(fill.0, fill.1, fill.2, fill.3);
-    unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
-    if stroke.3 > 0 {
-        comp.set_rgba8(stroke.0, stroke.1, stroke.2, stroke.3);
-        unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
-    }
+    let draw_rect = if pressed { rect.inset(0.8) } else { rect };
+    let text_col = draw_button_shell(comp, draw_rect, radius, active, hovered, pressed, glass);
     draw_text(comp, label, draw_rect, &comp.formats.body_center, text_col);
     hits.push(HitRegion { rect, action });
 }
@@ -1061,24 +1347,24 @@ fn draw_danger_button(
 ) {
     let hovered = snap.hover_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
     let pressed = snap.pressed_pt.map(|pt| rect.contains(pt.x, pt.y)).unwrap_or(false);
-    let draw_rect = if pressed { rect.inset(1.0) } else { rect };
+    let draw_rect = if pressed { rect.inset(0.8) } else { rect };
     let fill = if pressed {
         (220, 38, 38, 236)
     } else if hovered {
-        (185, 28, 28, 224)
+        (195, 32, 32, 224)
     } else {
-        (153, 27, 27, 196)
+        (165, 28, 28, 198)
     };
     let rr = D2D1_ROUNDED_RECT {
         rect: to_d2d(draw_rect),
-        radiusX: 12.0,
-        radiusY: 12.0,
+        radiusX: 16.0,
+        radiusY: 16.0,
     };
     comp.set_rgba8(fill.0, fill.1, fill.2, fill.3);
     unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
-    comp.set_rgba8(252, 165, 165, 170);
+    comp.set_rgba8(254, 182, 182, 175);
     unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
-    draw_text(comp, label, draw_rect, &comp.formats.body_center, (254, 226, 226, 255));
+    draw_text(comp, label, draw_rect, &comp.formats.body_center, (255, 232, 232, 255));
     hits.push(HitRegion { rect, action });
 }
 
@@ -1091,19 +1377,30 @@ fn fill_pill(comp: &Compositor, rect: RectF, radius: f32, glass: bool, highlight
     if highlight {
         comp.set_rgba8(56, 189, 248, 72);
     } else if glass {
-        comp.set_rgba8(11, 17, 27, 128);
+        comp.set_rgba8(10, 16, 26, 114);
     } else {
-        comp.set_rgba8(28, 34, 44, 218);
+        comp.set_rgba8(26, 28, 34, 220);
     }
     unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
     if highlight {
-        comp.set_rgba8(99, 210, 255, 180);
+        comp.set_rgba8(99, 210, 255, 190);
+        unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
     } else if glass {
-        comp.set_rgba8(244, 251, 255, 92);
+        if let Ok(rim) = comp.create_linear_gradient(
+            (rect.x, rect.y),
+            (rect.right(), rect.bottom()),
+            &[
+                (0.0, (255, 255, 255, 138)),
+                (0.5, (230, 244, 255, 58)),
+                (1.0, (244, 251, 255, 108)),
+            ],
+        ) {
+            unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &rim, 1.0, None) };
+        }
     } else {
-        comp.set_rgba8(255, 255, 255, 26);
+        comp.set_rgba8(255, 255, 255, 28);
+        unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
     }
-    unsafe { comp.d2d_ctx.DrawRoundedRectangle(&rr, &comp.brush, 1.0, None) };
 }
 
 fn draw_album_art(comp: &Compositor, bitmap: Option<&ID2D1Bitmap>, rect: RectF, radius: f32) {
@@ -1144,9 +1441,9 @@ fn draw_album_art(comp: &Compositor, bitmap: Option<&ID2D1Bitmap>, rect: RectF, 
             return;
         }
     }
-    comp.set_rgba8(38, 46, 58, 220);
+    comp.set_rgba8(32, 36, 44, 224);
     unsafe { comp.d2d_ctx.FillRoundedRectangle(&rr, &comp.brush) };
-    draw_text(comp, "♫", rect, &comp.formats.title_center, (180, 196, 214, 210));
+    draw_text(comp, "♫", rect, &comp.formats.title_center, (186, 202, 220, 215));
 }
 
 fn fill_circle(comp: &Compositor, cx: f32, cy: f32, r: f32, rgba: (u8, u8, u8, u8)) {
@@ -1185,6 +1482,12 @@ fn draw_text(
             windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
         );
     }
+}
+
+fn estimate_text_width(text: &str, ascii_w: f32, cjk_w: f32) -> f32 {
+    text.chars()
+        .map(|c| if c.is_ascii() { ascii_w } else { cjk_w })
+        .sum()
 }
 
 fn load_dot_color(cpu: u8) -> (u8, u8, u8, u8) {

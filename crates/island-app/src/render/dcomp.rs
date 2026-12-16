@@ -1,15 +1,21 @@
 use crate::render::backdrop::GpuBackdropEngine;
-use island_core::geometry::{PixelRect, RectF};
+use island_core::geometry::{build_squircle, PixelRect, RectF};
 use island_core::power::PowerGovernor;
 use island_core::settings::IslandSkin;
 use windows::core::{w, Interface, Result};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_SIZE_U,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
+    ID2D1GradientStopCollection, ID2D1LinearGradientBrush, ID2D1PathGeometry,
     ID2D1SolidColorBrush, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM,
+    D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT, D2D1_COLOR_SPACE_SRGB,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -37,10 +43,14 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_NOSIZE,
+};
 
 pub struct TextFormats {
     pub micro: IDWriteTextFormat,
     pub small: IDWriteTextFormat,
+    pub small_center: IDWriteTextFormat,
     pub body: IDWriteTextFormat,
     pub body_center: IDWriteTextFormat,
     pub body_wrap: IDWriteTextFormat,
@@ -144,7 +154,7 @@ impl Compositor {
             rtv: None,
             d2d_target: None,
             brush,
-            backdrop: None, // Lazy-initialized only when Acrylic/Glass is used (saves ~8 MB in Classic mode)
+            backdrop: None,
             swap_w: width_px.max(16),
             swap_h: height_px.max(16),
             dpi_scale: dpi_scale.max(0.75),
@@ -170,7 +180,8 @@ impl Compositor {
         self.d2d_target = None;
         self.rtv = None;
         unsafe {
-            self.swapchain.ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0))?;
+            self.swapchain
+                .ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0))?;
         }
         self.swap_w = w;
         self.swap_h = h;
@@ -204,14 +215,17 @@ impl Compositor {
     }
 
     /// Clears backbuffer to transparent and runs the zero-readback GPU glass shader if active.
-    /// Returns `true` if GPU backdrop shader drew the translucent background.
+    #[allow(clippy::too_many_arguments)]
     pub fn begin_frame(
         &self,
         win_origin_px: (i32, i32),
         pill_dip: RectF,
         radius_dip: f32,
+        corner_n: f32,
         skin: IslandSkin,
         scrim_boost: f32,
+        light_rel: (f32, f32),
+        interactive_gain: f32,
     ) -> bool {
         let Some(ref rtv) = self.rtv else { return false };
         unsafe {
@@ -235,24 +249,41 @@ impl Compositor {
                         win_origin_px,
                         pill_px,
                         radius_dip * s,
+                        corner_n,
                         s,
                         skin,
                         scrim_boost,
+                        light_rel,
+                        interactive_gain,
                     );
                 }
             }
         }
         unsafe {
             self.d2d_ctx.BeginDraw();
-            self.d2d_ctx.SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
+            self.d2d_ctx
+                .SetTransform(&windows::Foundation::Numerics::Matrix3x2::identity());
         }
         gpu_shaded
     }
 
-    pub fn end_frame(&self) {
+    /// Finishes Direct2D drawing, flips swapchain without stalling, atomically updates HWND
+    /// position if moving, and commits DirectComposition in one synchronized DWM frame (zero flicker!).
+    pub fn present_and_commit(&self, move_hwnd: Option<(HWND, i32, i32)>) {
         unsafe {
             let _ = self.d2d_ctx.EndDraw(None, None);
-            let _ = self.swapchain.Present(1, DXGI_PRESENT(0));
+            let _ = self.swapchain.Present(0, DXGI_PRESENT(0));
+            if let Some((hwnd, x, y)) = move_hwnd {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW,
+                );
+            }
             let _ = self.dcomp.Commit();
         }
     }
@@ -262,7 +293,6 @@ impl Compositor {
         hwnd: HWND,
         skin: IslandSkin,
         mon: PixelRect,
-        win_screen: PixelRect,
         pill_screen: PixelRect,
         now_ms: u64,
         interval_ms: u32,
@@ -278,7 +308,7 @@ impl Compositor {
         if !translucent {
             return false;
         }
-        bg.poll_desktop(mon, win_screen, pill_screen, now_ms, interval_ms)
+        bg.poll_desktop(mon, pill_screen, now_ms, interval_ms)
     }
 
     pub fn set_color(&self, r: f32, g: f32, b: f32, a: f32) {
@@ -294,6 +324,67 @@ impl Compositor {
             b as f32 / 255.0,
             a as f32 / 255.0,
         );
+    }
+
+    /// Builds an exact Apple continuous superellipse (`Squircle`) Direct2D path geometry.
+    pub fn create_squircle_geometry(
+        &self,
+        rect: RectF,
+        radius: f32,
+        corner_n: f32,
+    ) -> Result<ID2D1PathGeometry> {
+        let pts = build_squircle(rect, radius, corner_n, 16);
+        let path = unsafe { self.d2d_factory.CreatePathGeometry()? };
+        let sink = unsafe { path.Open()? };
+        unsafe {
+            if let Some(first) = pts.first() {
+                sink.BeginFigure(D2D_POINT_2F { x: first.x, y: first.y }, D2D1_FIGURE_BEGIN_FILLED);
+                if pts.len() > 1 {
+                    let d2d_pts: Vec<D2D_POINT_2F> =
+                        pts[1..].iter().map(|p| D2D_POINT_2F { x: p.x, y: p.y }).collect();
+                    sink.AddLines(&d2d_pts);
+                }
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            sink.Close()?;
+        }
+        Ok(path.into())
+    }
+
+    pub fn create_linear_gradient(
+        &self,
+        start: (f32, f32),
+        end: (f32, f32),
+        stops: &[(f32, (u8, u8, u8, u8))],
+    ) -> Result<ID2D1LinearGradientBrush> {
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|&(pos, (r, g, b, a))| D2D1_GRADIENT_STOP {
+                position: pos,
+                color: D2D1_COLOR_F {
+                    r: r as f32 / 255.0,
+                    g: g as f32 / 255.0,
+                    b: b as f32 / 255.0,
+                    a: a as f32 / 255.0,
+                },
+            })
+            .collect();
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F { x: start.0, y: start.1 },
+            endPoint: D2D_POINT_2F { x: end.0, y: end.1 },
+        };
+        unsafe {
+            let collection1 = self.d2d_ctx.CreateGradientStopCollection(
+                &d2d_stops,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                D2D1_EXTEND_MODE_CLAMP,
+                D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT,
+            )?;
+            let collection: ID2D1GradientStopCollection = collection1.into();
+            self.d2d_ctx.CreateLinearGradientBrush(&props, None, &collection)
+        }
     }
 
     pub fn create_bitmap_bgra(&self, width: u32, height: u32, bgra: &[u8]) -> Result<ID2D1Bitmap> {
@@ -319,11 +410,6 @@ impl Compositor {
     }
 }
 
-/// Picks the lowest-power suitable DXGI adapter:
-/// 1. Integrated GPU owning `target_monitor` (keeps laptop dGPU asleep in D3cold + works with DDA!)
-/// 2. Any hardware GPU owning `target_monitor` (e.g. external monitor wired directly to dGPU)
-/// 3. Any integrated GPU
-/// 4. Default hardware adapter -> WARP software fallback.
 fn pick_preferred_adapter(target_monitor: PixelRect) -> Option<IDXGIAdapter1> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
     let cx = target_monitor.x + target_monitor.w / 2;
@@ -434,10 +520,10 @@ fn create_d3d11_device(target_monitor: PixelRect) -> Result<(ID3D11Device, ID3D1
 }
 
 fn create_text_formats(dwrite: &IDWriteFactory) -> Result<TextFormats> {
-    let make = |size: f32, weight, center: bool, wrap: bool| -> Result<IDWriteTextFormat> {
+    let make = |family, size: f32, weight, center: bool, wrap: bool| -> Result<IDWriteTextFormat> {
         let fmt = unsafe {
             dwrite.CreateTextFormat(
-                w!("Microsoft YaHei UI"),
+                family,
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -462,15 +548,19 @@ fn create_text_formats(dwrite: &IDWriteFactory) -> Result<TextFormats> {
         Ok(fmt)
     };
 
+    let ui = w!("Segoe UI Variable Text");
+    let display = w!("Segoe UI Variable Display");
+
     Ok(TextFormats {
-        micro: make(10.5, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,
-        small: make(11.5, DWRITE_FONT_WEIGHT_MEDIUM, false, false)?,
-        body: make(12.5, DWRITE_FONT_WEIGHT_MEDIUM, false, false)?,
-        body_center: make(12.5, DWRITE_FONT_WEIGHT_MEDIUM, true, false)?,
-        body_wrap: make(12.0, DWRITE_FONT_WEIGHT_NORMAL, false, true)?,
-        title: make(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, false)?,
-        title_center: make(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, false)?,
-        clock_big: make(36.0, DWRITE_FONT_WEIGHT_BOLD, true, false)?,
-        clock_compact: make(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, false)?,
+        micro: make(ui, 10.5, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,
+        small: make(ui, 11.2, DWRITE_FONT_WEIGHT_MEDIUM, false, false)?,
+        small_center: make(ui, 11.2, DWRITE_FONT_WEIGHT_MEDIUM, true, false)?,
+        body: make(ui, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, false, false)?,
+        body_center: make(ui, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, true, false)?,
+        body_wrap: make(ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, false, true)?,
+        title: make(ui, 15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, false)?,
+        title_center: make(ui, 15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, false)?,
+        clock_big: make(display, 36.0, DWRITE_FONT_WEIGHT_BOLD, true, false)?,
+        clock_compact: make(display, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, false)?,
     })
 }
